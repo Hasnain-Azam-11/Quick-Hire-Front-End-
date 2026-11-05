@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useWorkerData } from '../../context/WorkerDataContext';
 import { CategoryChip } from '../../components/CategoryChip';
 import JobsStatusNotice from '../../components/JobsStatusNotice';
+import ApplyJobModal from '../../components/ApplyJobModal';
 import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
 import { Filter, Users, Search, CheckCircle2, Star } from 'lucide-react';
@@ -13,12 +14,13 @@ const cities = ['All Cities', ...CITIES];
 const durations = [{ value: 'All', label: 'All' }, ...JOB_DURATION_TYPES.map((d) => ({ value: d.value, label: d.value === 'permanent' ? 'Permanent' : isOneOff(d.value) ? `For a${d.value === 'event' ? 'n' : ''} ${d.value}` : `By the ${d.label.toLowerCase()}` }))];
 
 export default function WorkerBrowseJobs() {
-  const { jobs, jobsStatus, refreshJobs, applyForJob } = useWorkerData();
+  const { jobs, jobsStatus, refreshJobs } = useWorkerData();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedCity, setSelectedCity] = useState('All Cities');
   const [selectedDuration, setSelectedDuration] = useState('All');
+  const [applyingJob, setApplyingJob] = useState(null);
 
   const filteredJobs = jobs.filter((job) => {
     const matchesCategory = selectedCategory === 'All' || job.category === selectedCategory;
@@ -200,7 +202,7 @@ export default function WorkerBrowseJobs() {
                       <Button
                         variant="primary"
                         className="text-xs py-2.5 px-6 font-semibold"
-                        onClick={() => applyForJob(job.id)}
+                        onClick={() => setApplyingJob(job)}
                       >
                         Apply Now
                       </Button>
@@ -212,6 +214,10 @@ export default function WorkerBrowseJobs() {
           )}
         </div>
       </div>
+
+      {applyingJob && (
+        <ApplyJobModal job={applyingJob} onClose={() => setApplyingJob(null)} />
+      )}
     </div>
   );
 }

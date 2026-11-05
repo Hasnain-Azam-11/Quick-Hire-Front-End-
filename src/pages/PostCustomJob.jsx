@@ -99,11 +99,12 @@ export default function PostCustomJob() {
     } catch (err) {
       const { form, fields } = describeApiError(err);
       setErrors({
+        title: fields.title,
         description: fields.job_description,
         city: fields.city,
         area: fields.area,
         startDate: fields.start_date,
-        durationCount: fields.duration,
+        durationCount: fields.duration || fields.duration_unit,
       });
       setServerError(fields.category ? 'The server does not accept that category.' : form || 'Please fix the highlighted fields.');
       setSubmitting(false);

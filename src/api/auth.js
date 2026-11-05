@@ -2,14 +2,29 @@ import client from './client';
 
 export const ENDPOINTS = {
   register: '/Client/registration/',
-  login: '/api-token-auth/',
+  login: '/Client/login/',
+  tokenAuth: '/api-token-auth/',
 };
 
-// POST { username, email, password, first_name, last_name, phone_number } -> created client
-// profile (no token). first_name/last_name are required by the backend as of Phase B task 6.
+function toMultipartIfNeeded(payload) {
+  if (typeof FormData !== 'undefined' && payload instanceof FormData) {
+    return { body: payload, config: { headers: { 'Content-Type': 'multipart/form-data' } } };
+  }
+  if (payload && typeof File !== 'undefined' && payload.profile_picture instanceof File) {
+    const fd = new FormData();
+    Object.entries(payload).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) fd.append(k, v);
+    });
+    return { body: fd, config: { headers: { 'Content-Type': 'multipart/form-data' } } };
+  }
+  return { body: payload, config: undefined };
+}
 
+// POST { username, email, password, first_name, last_name, phone_number, profile_picture? } -> created client
+// profile (no token). first_name/last_name are required by the backend as of Phase B task 6.
 export async function registerClient(payload) {
-  const { data } = await client.post(ENDPOINTS.register, payload);
+  const { body, config } = toMultipartIfNeeded(payload);
+  const { data } = await client.post(ENDPOINTS.register, body, config);
   return data;
 }
 

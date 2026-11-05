@@ -23,6 +23,33 @@ export const isOneOff = (type) => ONE_OFF_TYPES.includes(type);
 // Every duration a job can have (used to read them back and to filter the job board).
 export const JOB_DURATION_TYPES = [EVENT, TASK, SESSION, HOUR, DAY, WEEK, MONTH, YEAR, PERMANENT];
 
+// Backend PRICE_UNIT_CHOICES (used for duration_unit on JobPosts, and price_unit on WorkerServices, Deals, and Offers).
+export const PRICE_UNIT_CHOICES = [
+  { value: 'hour', label: 'Per hour', short: 'hour' },
+  { value: 'day', label: 'Per day', short: 'day' },
+  { value: 'week', label: 'Per week', short: 'week' },
+  { value: 'month', label: 'Per month', short: 'month' },
+  { value: 'flat', label: 'Flat (event / task / session)', short: 'flat' },
+];
+
+export function toBackendPriceUnit(type) {
+  if (['hour', 'day', 'week', 'month', 'flat'].includes(type)) return type;
+  if (type === 'year' || type === 'permanent') return 'month';
+  if (isOneOff(type)) return 'flat';
+  return 'day';
+}
+
+export function priceUnitLabel(unit) {
+  const found = PRICE_UNIT_CHOICES.find((u) => u.value === unit);
+  return found ? found.short : unit || 'day';
+}
+
+export function formatPriceWithUnit(amount, unit) {
+  const formatted = formatPKR(amount);
+  const u = priceUnitLabel(unit);
+  return u === 'flat' ? `${formatted} (flat)` : `${formatted} / ${u}`;
+}
+
 // The units a client can pick when they type their own length of time.
 export const CUSTOM_DURATION_UNITS = [HOUR, DAY, WEEK, MONTH, YEAR];
 

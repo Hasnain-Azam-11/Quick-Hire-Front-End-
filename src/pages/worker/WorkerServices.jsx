@@ -1,17 +1,26 @@
-import { CheckCircle2, MapPin } from 'lucide-react';
+import { CheckCircle2, MapPin, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkerData } from '../../context/WorkerDataContext';
 import WorkerServiceForm from '../../components/WorkerServiceForm';
 import { CategoryChip } from '../../components/CategoryChip';
+import { Button } from '../../components/Button';
 import JobsStatusNotice from '../../components/JobsStatusNotice';
 import { BACKEND_CATEGORIES } from '../../api/categories';
-import { formatDate, formatPKR } from '../../constants/hiring';
+import { formatDate, formatPriceWithUnit } from '../../constants/hiring';
 
 export default function WorkerServices() {
   const { user } = useAuth();
-  const { services, servicesStatus, profile, postService } = useWorkerData();
+  const {
+    services,
+    servicesStatus,
+    profile,
+    postService,
+    toggleServiceAvailability,
+    removeService,
+  } = useWorkerData();
   const [posted, setPosted] = useState(false);
+  const [busyId, setBusyId] = useState(null);
 
   const mainCategory = user?.workerBio?.expertiseCategory || user?.workerBio?.expertiseCategories?.[0] || '';
 
@@ -19,6 +28,26 @@ export default function WorkerServices() {
     await postService(form);
     setPosted(true);
     setTimeout(() => setPosted(false), 3000);
+  };
+
+  const handleToggle = async (service) => {
+    if (busyId) return;
+    setBusyId(service.id);
+    try {
+      await toggleServiceAvailability(service.id, !service.is_available);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (serviceId) => {
+    if (busyId) return;
+    setBusyId(serviceId);
+    try {
+      await removeService(serviceId);
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
@@ -45,20 +74,26 @@ export default function WorkerServices() {
           <JobsStatusNotice status={servicesStatus} label="your services" />
           {servicesStatus.state !== 'loading' && services.length === 0 ? (
             <p className="text-sm text-gray-500 bg-white rounded-2xl border border-gray-100 p-6">
-              You haven't posted a service yet.
+              You haven&apos;t posted a service yet.
             </p>
           ) : (
             services.map((service) => (
               <div key={service.id} className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <CategoryChip variant="orange">{service.category}</CategoryChip>
-                  <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                      service.is_available ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'
+                  <button
+                    type="button"
+                    disabled={busyId === service.id}
+                    onClick={() => handleToggle(service)}
+                    title="Click to toggle availability"
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full cursor-pointer transition-colors ${
+                      service.is_available
+                        ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                        : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
                     }`}
                   >
                     {service.is_available ? 'AVAILABLE' : 'UNAVAILABLE'}
-                  </span>
+                  </button>
                 </div>
                 <p className="text-sm text-gray-700 whitespace-pre-line">{service.job_description}</p>
                 <div className="flex items-center justify-between text-xs text-gray-500 pt-2 border-t border-gray-100">
@@ -66,9 +101,23 @@ export default function WorkerServices() {
                     <MapPin className="w-3 h-3" />
                     {service.area}, {service.city}
                   </span>
-                  <span className="font-bold text-[#FF6B00] text-sm">{formatPKR(service.rate)}</span>
+                  <span className="font-bold text-[#FF6B00] text-sm">
+                    {formatPriceWithUnit(service.rate, service.price_unit)}
+                  </span>
                 </div>
-                <div className="text-[11px] text-gray-400">Posted {formatDate(service.created_at)}</div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[11px] text-gray-400">Posted {formatDate(service.created_at)}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="text-xs py-1 px-2 text-gray-400 hover:text-[#EF4444] gap-1"
+                    disabled={busyId === service.id}
+                    onClick={() => handleDelete(service.id)}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove
+                  </Button>
+                </div>
               </div>
             ))
           )}

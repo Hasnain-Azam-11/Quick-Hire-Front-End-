@@ -8,7 +8,7 @@ import { Button } from '../components/Button';
 import HireModal from '../components/HireModal';
 import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
-import { findCategory, formatPKR } from '../constants/hiring';
+import { findCategory, formatPriceWithUnit } from '../constants/hiring';
 
 export default function WorkerProfile() {
   const { id } = useParams();
@@ -84,7 +84,7 @@ export default function WorkerProfile() {
           </Link>
 
           <div className="flex flex-col md:flex-row md:items-start gap-8">
-            <Avatar name={worker.name} size="xl" verified={worker.verified} />
+            <Avatar src={worker.picture} name={worker.name} size="xl" verified={worker.verified} />
             <div className="flex-1 space-y-3">
               <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                 <div className="space-y-3">
@@ -198,7 +198,9 @@ export default function WorkerProfile() {
               {worker.rate ? (
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-gray-600">Asking rate</span>
-                  <span className="font-bold text-[#FF6B00]">{formatPKR(worker.rate)}</span>
+                  <span className="font-bold text-[#FF6B00]">
+                    {formatPriceWithUnit(worker.rate, worker.priceUnit)}
+                  </span>
                 </div>
               ) : (
                 <p className="text-sm text-gray-500">Rates are agreed when you send a hire request.</p>

@@ -8,10 +8,31 @@ export async function fetchMe() {
   return data;
 }
 
-// PATCH /Client/me/ now works (fixed 2026-10-05). Not called from any screen yet - there is no
-// edit-profile UI (Profile.jsx is still read-only); wire a Save button in once one exists.
+function buildProfileBody(payload) {
+  if (typeof FormData !== 'undefined' && payload instanceof FormData) {
+    return { body: payload, config: { headers: { 'Content-Type': 'multipart/form-data' } } };
+  }
+  if (payload && typeof File !== 'undefined' && payload.profile_picture instanceof File) {
+    const fd = new FormData();
+    Object.entries(payload).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) fd.append(k, v);
+    });
+    return { body: fd, config: { headers: { 'Content-Type': 'multipart/form-data' } } };
+  }
+  return { body: payload, config: undefined };
+}
+
+// PATCH /Client/me/ (editable: email, first_name, last_name, phone_number, profile_picture).
 export async function updateMe(payload) {
-  const { data } = await client.patch(ME_ENDPOINT, payload);
+  const { body, config } = buildProfileBody(payload);
+  const { data } = await client.patch(ME_ENDPOINT, body, config);
+  return data;
+}
+
+// PUT /Client/me/
+export async function replaceMe(payload) {
+  const { body, config } = buildProfileBody(payload);
+  const { data } = await client.put(ME_ENDPOINT, body, config);
   return data;
 }
 

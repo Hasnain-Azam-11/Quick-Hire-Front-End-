@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Calendar, MapPin, Wallet2 } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
@@ -5,42 +6,67 @@ import { CategoryChip } from '../components/CategoryChip';
 import { StarRating } from '../components/StarRating';
 import { Button } from '../components/Button';
 import { StatusPill } from '../components/StatusPill';
+import DealNegotiationPanel from '../components/DealNegotiationPanel';
 import PageShell from '../components/PageShell';
 import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
-import { calcTotal, endDateFor, formatDate, formatDuration, formatPKR } from '../constants/hiring';
+import { calcTotal, endDateFor, formatDate, formatDuration, formatPKR, formatPriceWithUnit } from '../constants/hiring';
 
 const statusColors = {
   pending: 'bg-[#F59E0B]',
+  negotiating: 'bg-[#F59E0B]',
   confirmed: 'bg-[#22C55E]',
+  agreed: 'bg-[#22C55E]',
+  in_progress: 'bg-[#0284C7]',
   completed: 'bg-[#0A0A0A]',
-  cancelled: 'bg-[#EF4444]'
+  declined: 'bg-[#EF4444]',
+  cancelled: 'bg-[#EF4444]',
+  expired: 'bg-gray-500',
 };
 
 const statusLabels = {
   pending: 'Pending Confirmation',
-  confirmed: 'Confirmed',
+  negotiating: 'Negotiating',
+  confirmed: 'Confirmed / Agreed',
+  agreed: 'Agreed',
+  in_progress: 'In Progress',
   completed: 'Completed',
-  cancelled: 'Cancelled'
+  declined: 'Declined',
+  cancelled: 'Cancelled',
+  expired: 'Expired',
 };
 
 export default function BookingDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const { getBooking, getWorker, startConversation } = useMarketplace();
+  const { user, activeRole } = useAuth();
+  const { getBooking, getWorker, startConversation, refreshDeal } = useMarketplace();
+
+  useEffect(() => {
+    if (id && !Number.isNaN(Number(id))) {
+      refreshDeal(id).catch(() => {});
+    }
+  }, [id, refreshDeal]);
 
   const booking = getBooking(id);
+  const canView =
+    booking &&
+    (Boolean(booking.deal?.myRole) ||
+      booking.clientId === user?.id ||
+      booking.workerUserId === user?.id);
+  const isWorkerViewer = booking?.deal?.myRole === 'worker' || (booking?.workerUserId === user?.id && booking?.clientId !== user?.id) || activeRole === 'worker';
+  const backLink = isWorkerViewer ? '/worker/schedule' : '/my-requests';
+  const backLabel = isWorkerViewer ? 'Back to Work Schedule' : 'Back to My Requests';
 
-  if (!booking || booking.clientId !== user?.id) {
+  if (!canView) {
     return (
       <div className="p-8 max-w-md mx-auto text-center space-y-4 py-24">
         <h1 className="text-3xl font-bold text-[#0A0A0A]">Booking Not Found</h1>
         <p className="text-gray-500">This booking doesn't exist or belongs to another account.</p>
-        <Link to="/my-requests">
+        <Link to={backLink}>
           <Button variant="primary" className="gap-2">
             <ArrowLeft size={18} />
-            Back to My Requests
+            {backLabel}
           </Button>
         </Link>
       </div>
@@ -68,20 +94,20 @@ export default function BookingDetail() {
   return (
     <PageShell>
       <div>
-        <Link to="/my-requests" className="inline-flex items-center gap-2 text-gray-600 hover:text-[#FF6B00] mb-6">
+        <Link to={backLink} className="inline-flex items-center gap-2 text-gray-600 hover:text-[#FF6B00] mb-6">
           <ArrowLeft size={20} />
-          Back to My Requests
+          {backLabel}
         </Link>
 
-        <div className={`${statusColors[booking.status] || statusColors.confirmed} text-white rounded-2xl p-6 mb-6`}>
+        <div className={`${statusColors[booking.dealStatus || booking.status] || statusColors.confirmed} text-white rounded-2xl p-6 mb-6`}>
           <div className="flex items-center justify-between">
             <div>
-              <div className="text-sm mb-1 opacity-90">Booking Status</div>
-              <div className="text-2xl">{statusLabels[booking.status] || booking.status}</div>
+              <div className="text-sm mb-1 opacity-90">Deal / Booking Status</div>
+              <div className="text-2xl font-bold">{statusLabels[booking.dealStatus || booking.status] || booking.status}</div>
             </div>
             <div className="text-right">
-              <div className="text-sm mb-1 opacity-90">Booking ID</div>
-              <div className="text-xl uppercase">#{booking.id.slice(-6)}</div>
+              <div className="text-sm mb-1 opacity-90">Deal ID</div>
+              <div className="text-xl uppercase font-mono">#{String(booking.id).slice(-6)}</div>
             </div>
           </div>
         </div>
@@ -142,6 +168,13 @@ export default function BookingDetail() {
               </div>
             </div>
 
+            {booking.deal && (
+              <div className="bg-white rounded-2xl p-6 shadow-sm">
+                <h2 className="text-xl mb-4">Negotiation &amp; Deal Actions</h2>
+                <DealNegotiationPanel deal={booking.deal} />
+              </div>
+            )}
+
             <div className="bg-white rounded-2xl p-6 shadow-sm">
               <h2 className="text-xl mb-4">Timeline</h2>
               <div className="space-y-4">
@@ -175,7 +208,7 @@ export default function BookingDetail() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between pb-3 border-b border-gray-100">
                   <span className="text-gray-600">Rate</span>
-                  <span>{formatPKR(booking.rate)} / {booking.payUnit}</span>
+                  <span>{formatPriceWithUnit(booking.rate, booking.payUnit)}</span>
                 </div>
                 {!isPermanent && (
                   <div className="flex items-center justify-between pb-3 border-b border-gray-100">

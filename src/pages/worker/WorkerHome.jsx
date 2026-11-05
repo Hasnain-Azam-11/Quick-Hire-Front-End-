@@ -24,7 +24,9 @@ import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
 import { CategoryChip } from '../../components/CategoryChip';
 import { StatusPill } from '../../components/StatusPill';
-import { formatDate, formatDuration, formatPKR, parseDate, timeAgo } from '../../constants/hiring';
+import ApplyJobModal from '../../components/ApplyJobModal';
+import DealNegotiationPanel from '../../components/DealNegotiationPanel';
+import { formatDate, formatDuration, formatPKR, formatPriceWithUnit, parseDate, timeAgo } from '../../constants/hiring';
 
 const TABS = [
   { id: 'requests', label: 'Hire Requests', icon: Inbox },
@@ -82,17 +84,18 @@ function EmptyState({ icon: Icon, title, text, to, cta }) {
 
 export default function WorkerHome() {
   const { user } = useAuth();
-  const { jobs, schedule, offers, profile, services, applyForJob, respondToOffer, setWorkerDuty } = useWorkerData();
+  const { jobs, schedule, offers, profile, services, respondToOffer, setWorkerDuty } = useWorkerData();
 
   const [tab, setTab] = useState(null);
   const [toast, setToast] = useState(null);
+  const [applyingJob, setApplyingJob] = useState(null);
   const toastTimer = useRef(null);
 
   const firstName = (user?.name || 'there').split(' ')[0];
   const isOnDuty = profile?.isOnDuty ?? true;
   const hasReviews = (profile?.reviewsCount ?? 0) > 0;
 
-  const pendingOffers = offers.filter((o) => o.status === 'pending');
+  const pendingOffers = offers.filter((o) => (o.dealStatus || o.status) === 'negotiating' || o.status === 'pending');
   const upcoming = schedule
     .filter((s) => s.status === 'confirmed')
     .sort((a, b) => startTime(a.startDate) - startTime(b.startDate));
@@ -123,18 +126,21 @@ export default function WorkerHome() {
     notify(isOnDuty ? "You're Off-Duty. Clients can't find your profile." : "You're On-Duty. Clients can hire you now.");
   };
 
-  const respond = (offer, decision) => {
-    respondToOffer(offer.id, decision);
-    notify(
-      decision === 'accepted'
-        ? `Accepted. ${offer.clientName}'s job is in your schedule.`
-        : `Declined ${offer.clientName}'s request.`
-    );
+  const respond = async (offer, decision) => {
+    try {
+      await respondToOffer(offer.id, decision);
+      notify(
+        decision === 'accepted'
+          ? `Accepted. ${offer.clientName}'s job is in your schedule.`
+          : `Declined ${offer.clientName}'s request.`
+      );
+    } catch (err) {
+      notify(err.message || 'Could not update request.');
+    }
   };
 
   const apply = (job) => {
-    applyForJob(job.id);
-    notify(`Application sent for "${job.title}".`);
+    setApplyingJob(job);
   };
 
   const startingRate = profile?.rates?.day
@@ -322,8 +328,7 @@ export default function WorkerHome() {
                           </div>
                         </div>
                         <div className="text-right flex-shrink-0">
-                          <div className="font-bold text-[#FF6B00]">{formatPKR(offer.rate)}</div>
-                          <div className="text-[11px] text-gray-400">per {offer.payUnit}</div>
+                          <div className="font-bold text-[#FF6B00]">{formatPriceWithUnit(offer.rate, offer.payUnit)}</div>
                         </div>
                       </div>
 
@@ -346,20 +351,24 @@ export default function WorkerHome() {
 
                       {offer.note && <p className="text-xs text-gray-600 bg-[#F5F5F5] rounded-lg p-3">“{offer.note}”</p>}
 
-                      <div className="flex justify-end gap-2">
-                        <Button
-                          variant="outline"
-                          className="text-xs py-2 px-4 font-semibold gap-1.5 border-[#EF4444] text-[#EF4444] hover:bg-[#EF4444] hover:text-white"
-                          onClick={() => respond(offer, 'declined')}
-                        >
-                          <XCircle className="w-4 h-4" />
-                          Decline
-                        </Button>
-                        <Button variant="primary" className="text-xs py-2 px-5 font-semibold gap-1.5" onClick={() => respond(offer, 'accepted')}>
-                          <CheckCircle2 className="w-4 h-4" />
-                          Accept
-                        </Button>
-                      </div>
+                      {offer.deal ? (
+                        <DealNegotiationPanel deal={offer.deal} compact />
+                      ) : (
+                        <div className="flex justify-end gap-2">
+                          <Button
+                            variant="outline"
+                            className="text-xs py-2 px-4 font-semibold gap-1.5 border-[#EF4444] text-[#EF4444] hover:bg-[#EF4444] hover:text-white"
+                            onClick={() => respond(offer, 'declined')}
+                          >
+                            <XCircle className="w-4 h-4" />
+                            Decline
+                          </Button>
+                          <Button variant="primary" className="text-xs py-2 px-5 font-semibold gap-1.5" onClick={() => respond(offer, 'accepted')}>
+                            <CheckCircle2 className="w-4 h-4" />
+                            Accept
+                          </Button>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -380,30 +389,35 @@ export default function WorkerHome() {
                     const date = parseDate(item.startDate);
                     const validDate = !Number.isNaN(date.getTime());
                     return (
-                      <li key={item.id} className="flex items-center gap-4 border border-gray-200 rounded-xl p-4 hover:border-[#FF6B00] transition-colors">
-                        <div className={`w-14 flex-shrink-0 text-center rounded-xl py-2 ${index === 0 ? 'bg-[#FF6B00] text-white' : 'bg-[#F5F5F5] text-[#0A0A0A]'}`}>
-                          <div className="text-[10px] font-bold uppercase opacity-80">
-                            {validDate ? date.toLocaleDateString('en-US', { month: 'short' }) : 'ASAP'}
+                      <li key={item.id}>
+                        <Link
+                          to={`/bookings/${item.id}`}
+                          className="flex items-center gap-4 border border-gray-200 rounded-xl p-4 hover:border-[#FF6B00] transition-colors"
+                        >
+                          <div className={`w-14 flex-shrink-0 text-center rounded-xl py-2 ${index === 0 ? 'bg-[#FF6B00] text-white' : 'bg-[#F5F5F5] text-[#0A0A0A]'}`}>
+                            <div className="text-[10px] font-bold uppercase opacity-80">
+                              {validDate ? date.toLocaleDateString('en-US', { month: 'short' }) : 'ASAP'}
+                            </div>
+                            <div className="text-xl font-extrabold leading-none">{validDate ? date.getDate() : '—'}</div>
                           </div>
-                          <div className="text-xl font-extrabold leading-none">{validDate ? date.getDate() : '—'}</div>
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-bold text-[#0A0A0A] truncate">{item.jobTitle}</h3>
-                            {index === 0 && (
-                              <span className="text-[10px] font-bold text-[#FF6B00] bg-[#FFF0E6] px-2 py-0.5 rounded-full flex-shrink-0">
-                                NEXT UP
-                              </span>
-                            )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <h3 className="font-bold text-[#0A0A0A] truncate">{item.jobTitle}</h3>
+                              {index === 0 && (
+                                <span className="text-[10px] font-bold text-[#FF6B00] bg-[#FFF0E6] px-2 py-0.5 rounded-full flex-shrink-0">
+                                  NEXT UP
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-gray-500 mt-0.5 truncate">
+                              {item.clientName} • {item.time} • {item.location}
+                            </div>
                           </div>
-                          <div className="text-xs text-gray-500 mt-0.5 truncate">
-                            {item.clientName} • {item.time} • {item.location}
+                          <div className="text-right flex-shrink-0 hidden sm:block space-y-1">
+                            <div className="text-sm font-bold text-[#FF6B00]">{item.pay}</div>
+                            <StatusPill status={item.dealStatus || item.status}>{(item.dealStatus || item.status).toUpperCase()}</StatusPill>
                           </div>
-                        </div>
-                        <div className="text-right flex-shrink-0 hidden sm:block space-y-1">
-                          <div className="text-sm font-bold text-[#FF6B00]">{item.pay}</div>
-                          <StatusPill status={item.status}>{item.status.toUpperCase()}</StatusPill>
-                        </div>
+                        </Link>
                       </li>
                     );
                   })}
@@ -578,7 +592,7 @@ export default function WorkerHome() {
               <span className="font-bold text-[#FF6B00]">{startingRate}</span>
             </div>
 
-            <Link to={`/worker-profile/${user?.id}`}>
+            <Link to={`/worker-profile/${services[0]?.id ?? user?.workerBioId ?? user?.id}`}>
               <Button variant="outline" fullWidth className="text-xs py-2.5 font-semibold">
                 View public profile
               </Button>
@@ -586,6 +600,14 @@ export default function WorkerHome() {
           </section>
         </aside>
       </div>
+
+      {applyingJob && (
+        <ApplyJobModal
+          job={applyingJob}
+          onClose={() => setApplyingJob(null)}
+          onApplied={() => notify(`Application & offer sent for "${applyingJob.title}".`)}
+        />
+      )}
 
       {toast && (
         <div

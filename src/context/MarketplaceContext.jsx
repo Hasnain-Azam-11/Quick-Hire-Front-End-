@@ -1,17 +1,34 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { describeApiError } from '../api/auth';
-import { fetchJobs, jobFromApi, postJob } from '../api/jobs';
-import { createWorkerService, fetchMyWorkerServices, fetchWorkerListing } from '../api/worker';
+import { deleteJob, fetchJobs, jobFromApi, postJob, updateJob } from '../api/jobs';
+import {
+  createWorkerService,
+  deleteWorkerService,
+  fetchMyWorkerServices,
+  fetchWorkerListing,
+  patchWorkerService,
+} from '../api/worker';
+import {
+  acceptDeal,
+  cancelDeal,
+  completeDeal,
+  createDeal,
+  dealFromApi,
+  declineDeal,
+  fetchDeal,
+  fetchDeals,
+  sendCounterOffer,
+} from '../api/hiring';
 import { fromBackendCategory } from '../api/categories';
 import {
-  calcTotal,
   categoryLabel,
   formatDate,
   formatDuration,
-  formatPKR,
-  payUnitFor,
+  formatPriceWithUnit,
+  priceUnitLabel,
   timeAgo,
+  toBackendPriceUnit,
 } from '../constants/hiring';
 
 // Single shared store for everything clients and workers exchange.
@@ -158,6 +175,8 @@ export function MarketplaceProvider({ children }) {
   const [workersStatus, setWorkersStatus] = useState({ state: 'loading', error: '' });
   const [apiServices, setApiServices] = useState([]);
   const [servicesStatus, setServicesStatus] = useState({ state: 'loading', error: '' });
+  const [apiDeals, setApiDeals] = useState([]);
+  const [dealsStatus, setDealsStatus] = useState({ state: 'loading', error: '' });
 
   useEffect(() => {
     try {
@@ -169,12 +188,13 @@ export function MarketplaceProvider({ children }) {
 
   const meId = user?.id ?? null;
   const clientProfileId = user?.clientProfileId ?? null;
+  const workerBioId = user?.workerBioId ?? null;
 
   // Every job on the backend (GET /Client/jobs/). Loaded when someone signs in; `refreshJobs` retries.
-  const loadJobs = useCallback(async () => {
+  const loadJobs = useCallback(async (params = {}) => {
     setJobsStatus({ state: 'loading', error: '' });
     try {
-      setApiJobs(await fetchJobs());
+      setApiJobs(await fetchJobs(params));
       setJobsStatus({ state: 'ready', error: '' });
     } catch (err) {
       setJobsStatus({ state: 'error', error: describeApiError(err).form });
@@ -198,11 +218,56 @@ export function MarketplaceProvider({ children }) {
     };
   }, [meId]);
 
+  // Every deal on the backend involving the logged-in user (GET /hiring/deals/).
+  const loadDeals = useCallback(async (params = {}) => {
+    setDealsStatus({ state: 'loading', error: '' });
+    try {
+      setApiDeals(await fetchDeals(params));
+      setDealsStatus({ state: 'ready', error: '' });
+    } catch (err) {
+      setDealsStatus({ state: 'error', error: describeApiError(err).form });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!meId) return undefined;
+    let cancelled = false;
+    fetchDeals()
+      .then((list) => {
+        if (cancelled) return;
+        setApiDeals(list);
+        setDealsStatus({ state: 'ready', error: '' });
+      })
+      .catch((err) => {
+        if (!cancelled) setDealsStatus({ state: 'error', error: describeApiError(err).form });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [meId]);
+
+  const upsertApiDeal = useCallback((dealObj) => {
+    if (!dealObj || dealObj.id == null) return;
+    setApiDeals((prev) => {
+      const exists = prev.some((d) => d.id === dealObj.id);
+      return exists ? prev.map((d) => (d.id === dealObj.id ? dealObj : d)) : [dealObj, ...prev];
+    });
+  }, []);
+
+  const refreshDeal = useCallback(
+    async (dealId) => {
+      const data = await fetchDeal(dealId);
+      upsertApiDeal(data);
+      return data;
+    },
+    [upsertApiDeal]
+  );
+
   // Public workers listing (GET /worker/browseworkers/), task 9 - no auth needed, loads for guests too.
-  const loadPublicWorkers = useCallback(async () => {
+  const loadPublicWorkers = useCallback(async (params = {}) => {
     setWorkersStatus({ state: 'loading', error: '' });
     try {
-      setPublicWorkers(await fetchWorkerListing());
+      setPublicWorkers(await fetchWorkerListing(params));
       setWorkersStatus({ state: 'ready', error: '' });
     } catch (err) {
       setWorkersStatus({ state: 'error', error: describeApiError(err).form });
@@ -228,7 +293,6 @@ export function MarketplaceProvider({ children }) {
 
   // The signed-in worker's own services (GET /worker/workerService/, filtered client-side since
   // the backend has no "mine" filter on this endpoint).
-  const workerBioId = user?.workerBioId ?? null;
   useEffect(() => {
     if (!workerBioId) return undefined;
     let cancelled = false;
@@ -246,15 +310,32 @@ export function MarketplaceProvider({ children }) {
     };
   }, [workerBioId]);
 
-  // Backend jobs in the shape the pages use, plus local-only state (assigned worker, reviewed).
+  const viewer = useMemo(
+    () => ({
+      id: user?.id ?? null,
+      username: user?.username ?? null,
+      name: user?.name ?? '',
+      clientProfileId,
+      workerBioId,
+    }),
+    [user?.id, user?.username, user?.name, clientProfileId, workerBioId]
+  );
+
+  // Backend deals mapped with role and action permission flags.
+  const deals = useMemo(() => {
+    if (!user) return [];
+    return apiDeals.map((raw) => dealFromApi(raw, viewer));
+  }, [apiDeals, user, viewer]);
+
+  // Backend jobs in the shape the pages use, plus local-only state (reviewed).
   const jobs = useMemo(() => {
     if (!user) return [];
     return apiJobs.map((api) => {
-      const job = jobFromApi(api, { id: user.id, name: user.name, clientProfileId });
+      const job = jobFromApi(api, viewer);
       const local = db.jobState[job.id];
       return local ? { ...job, ...local } : job;
     });
-  }, [apiJobs, user, clientProfileId, db.jobState]);
+  }, [apiJobs, user, viewer, db.jobState]);
 
   // ===== Actions =====
   const upsertWorkerProfile = (userId, data) => {
@@ -271,7 +352,20 @@ export function MarketplaceProvider({ children }) {
     });
   };
 
-  const setWorkerDuty = (userId, isOnDuty) => upsertWorkerProfile(userId, { isOnDuty });
+  const setWorkerDuty = async (userId, isOnDuty) => {
+    upsertWorkerProfile(userId, { isOnDuty });
+    if (apiServices.length > 0) {
+      try {
+        await Promise.all(
+          apiServices.map((s) => patchWorkerService(s.id, { is_available: isOnDuty }))
+        );
+        setApiServices((prev) => prev.map((s) => ({ ...s, is_available: isOnDuty })));
+        loadPublicWorkers();
+      } catch {
+        // Keep local toggle even if patching one service fails.
+      }
+    }
+  };
 
   // Drops a notification in front of `userId`. Used internally by the actions below whenever
   // something happens that the other side should hear about.
@@ -304,213 +398,158 @@ export function MarketplaceProvider({ children }) {
   const createJob = async (data) => {
     const created = await postJob(data);
     setApiJobs((prev) => [created, ...prev]);
-    // The job says which client profile it belongs to: that is how we learn "our" id after a fresh sign-in.
     if (created.client != null && created.client !== clientProfileId) {
       updateProfile({ clientProfileId: created.client });
     }
     return created;
   };
 
-  // POST /worker/workerService/, then add it to the real list (GET on this endpoint doesn't filter
-  // by owner, so the full list is only re-fetched on sign-in, not after every post).
+  // PATCH /Client/jobs/<id>/ (owner only)
+  const patchJob = async (jobId, fields) => {
+    const updated = await updateJob(jobId, fields);
+    setApiJobs((prev) => prev.map((j) => (j.id === jobId ? updated : j)));
+    return updated;
+  };
+
+  // DELETE /Client/jobs/<id>/ (owner only)
+  const removeJob = async (jobId) => {
+    await deleteJob(jobId);
+    setApiJobs((prev) => prev.filter((j) => j.id !== jobId));
+  };
+
+  // POST /worker/workerService/, then add it to the real list
   const postWorkerService = async (form) => {
     const created = await createWorkerService(form);
     const service = { ...created, category: fromBackendCategory(created.category) };
     setApiServices((prev) => [service, ...prev]);
+    loadPublicWorkers();
     return created;
   };
 
-  const applyToJob = (jobId) => {
+  // PATCH /worker/workerService/<id>/
+  const toggleWorkerServiceAvailability = async (serviceId, isAvailable) => {
+    const updated = await patchWorkerService(serviceId, { is_available: isAvailable });
+    setApiServices((prev) =>
+      prev.map((s) => (s.id === serviceId ? { ...updated, category: fromBackendCategory(updated.category) } : s))
+    );
+    loadPublicWorkers();
+    return updated;
+  };
+
+  // DELETE /worker/workerService/<id>/
+  const removeWorkerService = async (serviceId) => {
+    await deleteWorkerService(serviceId);
+    setApiServices((prev) => prev.filter((s) => s.id !== serviceId));
+    loadPublicWorkers();
+  };
+
+  // Path A: Worker applies to a Client's JobPost -> POST /hiring/deals/ { job_post, price, price_unit, message }
+  const applyToJob = async (jobId, offerInput = {}) => {
     const target = jobs.find((j) => j.id === jobId);
-    const profile = db.workers.find((w) => w.id === meId);
-    if (!user || !target || !profile || target.status !== 'Open' || target.isMine) return;
-    if (db.applications.some((a) => a.jobId === jobId && a.workerId === meId)) return;
+    if (!user) return null;
 
-    const application = {
-      id: uid('app'),
-      jobId,
-      workerId: meId,
-      workerName: profile.name || user.name,
-      status: 'pending',
-      appliedAt: new Date().toISOString(),
-    };
-    setDb((prev) => ({ ...prev, applications: [application, ...prev.applications] }));
+    const defaultRate =
+      Number(offerInput.price ?? offerInput.rate) ||
+      Number(apiServices[0]?.rate) ||
+      Number(db.workers.find((w) => w.id === meId)?.rates?.day) ||
+      2000;
+    const priceUnit = toBackendPriceUnit(
+      offerInput.priceUnit || offerInput.price_unit || target?.durationUnit || target?.durationType || 'day'
+    );
+    const message = offerInput.message ?? offerInput.note ?? '';
+
+    const created = await createDeal({
+      jobPost: jobId,
+      price: defaultRate,
+      priceUnit,
+      message,
+    });
+    upsertApiDeal(created);
+    return dealFromApi(created, viewer);
   };
 
-  const acceptApplicant = (jobId, applicationId) => {
-    const target = jobs.find((j) => j.id === jobId);
-    if (!target) return;
+  // Path B: Client requests a Worker's WorkerService -> POST /hiring/deals/ { worker_service, price, price_unit, message }
+  const createOffer = async (workerServiceId, data = {}) => {
+    if (!user) return null;
+    const price = Number(data.price ?? data.rate) || 0;
+    const priceUnit = toBackendPriceUnit(data.priceUnit || data.price_unit || data.durationType || 'day');
+    const parts = [];
+    if (data.durationType && data.durationCount) {
+      parts.push(`Duration: ${formatDuration(data.durationType, data.durationCount)}`);
+    }
+    if (data.startDate) {
+      parts.push(`Start date: ${data.startDate}`);
+    }
+    if (data.note?.trim()) {
+      parts.push(data.note.trim());
+    }
+    const message = data.message !== undefined ? data.message : parts.join(' • ');
 
-    setDb((prev) => {
-      const chosen = prev.applications.find((a) => a.id === applicationId && a.jobId === jobId);
-      if (!chosen || target.status !== 'Open') return prev;
-
-      const created = bookingFrom({
-        source: 'job',
-        jobId,
-        clientId: target.clientId,
-        clientName: target.clientName,
-        workerId: chosen.workerId,
-        workerName: chosen.workerName,
-        title: target.title,
-        category: target.category,
-        city: target.city,
-        area: target.area,
-        durationType: target.durationType,
-        durationCount: target.durationCount,
-        startDate: target.startDate,
-        rate: 0,
-        payUnit: payUnitFor(target.durationType),
-        total: 0,
-      });
-
-      const notifs = prev.applications
-        .filter((a) => a.jobId === jobId)
-        .map((a) =>
-          a.id === applicationId
-            ? {
-                id: uid('notif'),
-                userId: a.workerId,
-                type: 'application',
-                title: `Your application for "${target.title}" was accepted!`,
-                body: `${target.clientName} assigned you this job. Check your schedule for details.`,
-                link: '/worker/applications',
-                isRead: false,
-                createdAt: new Date().toISOString(),
-              }
-            : {
-                id: uid('notif'),
-                userId: a.workerId,
-                type: 'application',
-                title: `Your application for "${target.title}" was not selected`,
-                body: 'The client chose another worker for this job. Keep applying — new jobs are posted daily.',
-                link: '/worker/applications',
-                isRead: false,
-                createdAt: new Date().toISOString(),
-              }
-        );
-
-      return {
-        ...prev,
-        jobState: {
-          ...prev.jobState,
-          [jobId]: {
-            ...prev.jobState[jobId],
-            status: 'Assigned',
-            assignedWorkerId: chosen.workerId,
-            assignedWorker: chosen.workerName,
-          },
-        },
-        applications: prev.applications.map((a) => {
-          if (a.jobId !== jobId) return a;
-          return { ...a, status: a.id === applicationId ? 'accepted' : 'declined' };
-        }),
-        bookings: [created, ...prev.bookings],
-        notifications: [...notifs, ...prev.notifications],
-      };
+    const created = await createDeal({
+      workerService: workerServiceId,
+      price,
+      priceUnit,
+      message,
     });
+    upsertApiDeal(created);
+    return dealFromApi(created, viewer);
   };
 
-  const createOffer = (workerId, data) => {
-    const target = db.workers.find((w) => w.id === workerId);
-    if (!user || !target || target.userId === user.id) return null;
-
-    const durationType = data.durationType || 'day';
-    const durationCount = durationType === 'permanent' ? 1 : Number(data.durationCount) || 1;
-    const rate = Number(data.rate) || 0;
-    const offer = {
-      id: uid('offer'),
-      clientId: user.id,
-      clientName: user.name,
-      city: user.city || '',
-      workerId,
-      workerName: target.name,
-      category: target.category,
-      durationType,
-      durationCount,
-      startDate: data.startDate || 'Immediate',
-      rate,
-      payUnit: payUnitFor(durationType),
-      total: calcTotal(rate, durationType, durationCount),
-      note: data.note || '',
-      status: 'pending',
-      bookingId: null,
-      createdAt: new Date().toISOString(),
-    };
-    setDb((prev) => ({ ...prev, offers: [offer, ...prev.offers] }));
-    pushNotification(workerId, {
-      type: 'offer',
-      title: `New hire request from ${user.name}`,
-      body: `${target.category} • ${formatPKR(rate)} / ${payUnitFor(durationType)}`,
-      link: '/worker/offers',
-    });
-    return offer;
+  // POST /hiring/deals/<id>/offers/ — Send a counter-offer
+  const sendDealCounterOffer = async (dealId, { price, priceUnit, message = '' }) => {
+    await sendCounterOffer(dealId, { price, priceUnit, message });
+    const updated = await fetchDeal(dealId);
+    upsertApiDeal(updated);
+    return dealFromApi(updated, viewer);
   };
 
-  const respondToOffer = (offerId, decision) => {
-    setDb((prev) => {
-      const offer = prev.offers.find((o) => o.id === offerId);
-      if (!offer || offer.status !== 'pending') return prev;
+  // POST /hiring/deals/<id>/accept/ — Accept the pending offer on a deal
+  const acceptDealOffer = async (dealId) => {
+    const updated = await acceptDeal(dealId);
+    upsertApiDeal(updated);
+    if (updated.job_post != null) {
+      setApiJobs((prev) =>
+        prev.map((j) => (j.id === updated.job_post ? { ...j, status: 'assigned' } : j))
+      );
+    }
+    return dealFromApi(updated, viewer);
+  };
 
-      if (decision !== 'accepted') {
-        return {
-          ...prev,
-          offers: prev.offers.map((o) => (o.id === offerId ? { ...o, status: 'declined' } : o)),
-          notifications: [
-            {
-              id: uid('notif'),
-              userId: offer.clientId,
-              type: 'offer',
-              title: `${offer.workerName} declined your hire request`,
-              body: `They aren't available for this ${offer.category.toLowerCase()} request. Try another worker.`,
-              link: '/my-requests?tab=offers',
-              isRead: false,
-              createdAt: new Date().toISOString(),
-            },
-            ...prev.notifications,
-          ],
-        };
-      }
+  // POST /hiring/deals/<id>/decline/ — Decline deal (while negotiating)
+  const declineDealOffer = async (dealId) => {
+    const updated = await declineDeal(dealId);
+    upsertApiDeal(updated);
+    return dealFromApi(updated, viewer);
+  };
 
-      const created = bookingFrom({
-        source: 'offer',
-        offerId,
-        clientId: offer.clientId,
-        clientName: offer.clientName,
-        workerId: offer.workerId,
-        workerName: offer.workerName,
-        title: `${offer.category} Hire`,
-        category: offer.category,
-        city: offer.city,
-        area: '',
-        durationType: offer.durationType,
-        durationCount: offer.durationCount,
-        startDate: offer.startDate,
-        rate: offer.rate,
-        payUnit: offer.payUnit,
-        total: offer.total,
-        notes: offer.note,
-      });
+  // POST /hiring/deals/<id>/cancel/ — Cancel deal (reopens assigned JobPost automatically on backend)
+  const cancelActiveDeal = async (dealId) => {
+    const updated = await cancelDeal(dealId);
+    upsertApiDeal(updated);
+    if (updated.job_post != null) {
+      loadJobs();
+    }
+    return dealFromApi(updated, viewer);
+  };
 
-      return {
-        ...prev,
-        offers: prev.offers.map((o) => (o.id === offerId ? { ...o, status: 'accepted', bookingId: created.id } : o)),
-        bookings: [created, ...prev.bookings],
-        notifications: [
-          {
-            id: uid('notif'),
-            userId: offer.clientId,
-            type: 'offer',
-            title: `${offer.workerName} accepted your hire request`,
-            body: `Booked for ${formatDuration(offer.durationType, offer.durationCount)}, starting ${formatDate(offer.startDate)}.`,
-            link: `/bookings/${created.id}`,
-            isRead: false,
-            createdAt: new Date().toISOString(),
-          },
-          ...prev.notifications,
-        ],
-      };
-    });
+  // POST /hiring/deals/<id>/complete/ — Complete deal (client only; marks assigned JobPost completed)
+  const completeActiveDeal = async (dealId) => {
+    const updated = await completeDeal(dealId);
+    upsertApiDeal(updated);
+    if (updated.job_post != null) {
+      setApiJobs((prev) =>
+        prev.map((j) => (j.id === updated.job_post ? { ...j, status: 'completed' } : j))
+      );
+    }
+    return dealFromApi(updated, viewer);
+  };
+
+  // Backwards-compatible wrappers for existing components
+  const acceptApplicant = async (_jobId, dealId) => acceptDealOffer(dealId);
+
+  const respondToOffer = async (dealId, decision) => {
+    if (decision === 'accepted') return acceptDealOffer(dealId);
+    return declineDealOffer(dealId);
   };
 
   const addReview = (data) => {
@@ -525,7 +564,7 @@ export function MarketplaceProvider({ children }) {
         id: uid('r'),
         clientId: user.id,
         clientName: user.name,
-        workerId: reviewed?.id ?? null,
+        workerId: reviewed?.id ?? data.workerId ?? null,
         workerName: data.workerName || reviewed?.name || 'Worker',
         jobTitle: data.jobTitle || 'Service Contract',
         rating,
@@ -567,9 +606,6 @@ export function MarketplaceProvider({ children }) {
   };
 
   // ===== Messaging (mock: no backend yet — see the Messages page for the shape a real one needs) =====
-
-  // Finds or creates the one conversation between the current user and `otherUserId`, and returns its
-  // id right away so the caller can navigate to it.
   const startConversation = (otherUserId, otherUserName) => {
     if (!user || !otherUserId || otherUserId === meId) return null;
     const existing = db.conversations.find(
@@ -641,33 +677,34 @@ export function MarketplaceProvider({ children }) {
     }));
   };
 
-  // ===== Payments (mock: shows the method the client picked; no real gateway call yet) =====
+  // ===== Payments (stores payment receipt for a booking/deal id in localStorage) =====
   const payForBooking = (bookingId, method) => {
-    setDb((prev) => {
-      const booking = prev.bookings.find((b) => b.id === bookingId);
-      if (!booking || booking.paymentStatus === 'paid') return prev;
+    const key = String(bookingId);
+    const transactionId = `TXN-${Date.now().toString(36).toUpperCase()}`;
+    const paidAt = new Date().toISOString();
 
-      const transactionId = `TXN-${Date.now().toString(36).toUpperCase()}`;
-      const paidAt = new Date().toISOString();
+    setDb((prev) => {
+      const existing = prev.bookings.find((b) => String(b.id) === key);
+      if (existing && existing.paymentStatus === 'paid') return prev;
+
+      const updatedBookings = existing
+        ? prev.bookings.map((b) =>
+            String(b.id) === key ? { ...b, paymentStatus: 'paid', paymentMethod: method, transactionId, paidAt } : b
+          )
+        : [
+            bookingFrom({
+              id: key,
+              paymentStatus: 'paid',
+              paymentMethod: method,
+              transactionId,
+              paidAt,
+            }),
+            ...prev.bookings,
+          ];
 
       return {
         ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === bookingId ? { ...b, paymentStatus: 'paid', paymentMethod: method, transactionId, paidAt } : b
-        ),
-        notifications: [
-          {
-            id: uid('notif'),
-            userId: booking.workerId,
-            type: 'payment',
-            title: 'Payment received',
-            body: `${booking.clientName} paid ${formatPKR(booking.total)} via ${method} for "${booking.title}".`,
-            link: `/bookings/${bookingId}`,
-            isRead: false,
-            createdAt: paidAt,
-          },
-          ...prev.notifications,
-        ],
+        bookings: updatedBookings,
       };
     });
   };
@@ -684,30 +721,66 @@ export function MarketplaceProvider({ children }) {
   // ===== Derived views =====
   const views = useMemo(() => {
     const workerById = new Map(db.workers.map((w) => [w.id, w]));
+    const publicWorkerByServiceId = new Map(publicWorkers.map((w) => [w.id, w]));
+    const publicWorkerByBioId = new Map(publicWorkers.map((w) => [w.workerBioId, w]));
     const jobById = new Map(jobs.map((j) => [j.id, j]));
+    const localBookingById = new Map(db.bookings.map((b) => [String(b.id), b]));
     const jobDuration = (j) => (j.durationType ? formatDuration(j.durationType, j.durationCount) : j.durationText);
 
-    const applicantView = (a) => {
-      const w = workerById.get(a.workerId);
+    const dealApplicantView = (d) => {
+      const pub = publicWorkerByBioId.get(d.worker);
       return {
-        id: a.id,
-        workerId: a.workerId,
-        workerName: a.workerName,
-        rating: w?.rating ?? 5,
-        experience: `${w?.experience ?? 0} yrs`,
-        category: w?.category ?? '',
-        status: a.status,
+        id: d.id,
+        deal: d,
+        workerId: pub?.id ?? d.worker,
+        workerBioId: d.worker,
+        workerName: d.workerUsername,
+        picture: pub?.picture,
+        verified: pub?.verified ?? false,
+        rating: pub?.rating ?? 0,
+        experience: `${pub?.experience ?? 0} yrs`,
+        category: pub?.category ?? d.serviceCategory ?? '',
+        proposedRate: d.effectivePrice,
+        priceUnit: d.effectivePriceUnit,
+        agreedPrice: d.agreedPrice,
+        message: d.latestOffer?.message || '',
+        status: d.status,
+        offers: d.offers,
+        pendingOffer: d.pendingOffer,
+        canAccept: d.canAccept,
+        canCounter: d.canCounter,
+        canDecline: d.canDecline,
+        canCancel: d.canCancel,
+        canComplete: d.canComplete,
+        isTerminal: d.isTerminal,
       };
     };
 
     const jobView = (j) => {
-      const applicants = db.applications.filter((a) => a.jobId === j.id).map(applicantView);
+      const jobDeals = deals.filter((d) => d.jobPost === j.id);
+      const applicants = jobDeals.map(dealApplicantView);
+      const activeAssignedDeal =
+        jobDeals.find((d) => ['agreed', 'in_progress', 'completed'].includes(d.status)) || null;
+
+      const resolvedStatus =
+        activeAssignedDeal?.status === 'completed'
+          ? 'Completed'
+          : activeAssignedDeal
+          ? 'Assigned'
+          : j.status;
+
       return {
         ...j,
+        status: resolvedStatus,
         duration: jobDuration(j),
         postedAt: timeAgo(j.createdAt),
         applicants,
+        deals: jobDeals,
         applicationsCount: applicants.length,
+        assignedWorker: activeAssignedDeal?.workerUsername || j.assignedWorker || '',
+        assignedWorkerId: activeAssignedDeal?.worker || j.assignedWorkerId || null,
+        assignedDeal: activeAssignedDeal,
+        bookingId: activeAssignedDeal ? String(activeAssignedDeal.id) : null,
       };
     };
 
@@ -717,46 +790,151 @@ export function MarketplaceProvider({ children }) {
             ...blankProfile(user.id),
             name: user.name,
             city: user.city || '',
-            category: categoryLabel(user.category),
-            experience: Number(user.experience) || 0,
-            bio: user.bio || '',
+            category: categoryLabel(user.workerBio?.expertiseCategory || user.category),
+            experience: Number(user.workerBio?.yearsOfExperience ?? user.experience) || 0,
+            bio: user.workerBio?.bio || user.bio || '',
           }
         : null;
     const myWorkerProfile = user?.roles?.includes('worker') ? workerById.get(user.id) || profileFallback : null;
 
-    const myApplicationsRaw = db.applications.filter((a) => a.workerId === meId);
-    const appliedJobIds = new Set(myApplicationsRaw.map((a) => a.jobId));
+    // Deals where the signed-in user is the worker applying to a job_post
+    const myJobDeals = deals.filter((d) => d.myRole === 'worker' && d.jobPost != null);
+    const activeAppliedJobIds = new Set(
+      myJobDeals
+        .filter((d) => ['negotiating', 'agreed', 'in_progress', 'completed'].includes(d.status))
+        .map((d) => d.jobPost)
+    );
 
-    const bookingView = (b) => ({
-      id: b.id,
-      bookingId: b.id,
-      jobTitle: b.title,
-      category: b.category,
-      clientName: b.clientName,
-      clientId: b.clientId,
-      workerName: b.workerName,
-      workerId: b.workerId,
-      startDate: b.startDate,
-      durationType: b.durationType,
-      durationCount: b.durationCount,
-      date: formatDate(b.startDate),
-      time: formatDuration(b.durationType, b.durationCount),
-      status: b.status,
-      location: [b.area, b.city].filter(Boolean).join(', ') || '—',
-      pay: `PKR ${(Number(b.rate) || 0).toLocaleString()} / ${b.payUnit}`,
-      rate: b.rate,
-      payUnit: b.payUnit,
-      total: b.total,
-      paymentStatus: b.paymentStatus || 'unpaid',
-      paymentMethod: b.paymentMethod || null,
-      transactionId: b.transactionId || null,
-      paidAt: b.paidAt ? formatDate(b.paidAt) : null,
-    });
-    // Kept for existing callers; identical to bookingView.
-    const scheduleView = bookingView;
+    const dealToBookingView = (d) => {
+      const j = d.jobPost != null ? jobById.get(d.jobPost) : null;
+      const svc = d.workerService != null ? publicWorkerByServiceId.get(d.workerService) : publicWorkerByBioId.get(d.worker);
+      const localPayment = localBookingById.get(String(d.id));
+
+      const title = d.jobTitle || j?.title || `${d.serviceCategory || svc?.category || 'Service'} Hire`;
+      const category = j?.category || d.serviceCategory || svc?.category || 'Service';
+      const city = j?.city || svc?.city || '';
+      const area = j?.area || svc?.area || '';
+      const startDate = j?.startDate || d.agreedAt || d.createdAt;
+      const durationType = j?.durationType || (d.effectivePriceUnit === 'flat' ? 'task' : d.effectivePriceUnit || 'day');
+      const durationCount = j?.durationCount || 1;
+      const rate = d.effectivePrice;
+      const payUnit = d.effectivePriceUnit || 'day';
+      const total =
+        j?.durationCount && !['flat', 'permanent'].includes(payUnit) && j?.durationUnit === payUnit
+          ? rate * Number(j.durationCount)
+          : rate;
+
+      const uiStatus =
+        d.status === 'agreed' || d.status === 'in_progress'
+          ? 'confirmed'
+          : d.status === 'negotiating'
+          ? 'pending'
+          : d.status;
+
+      return {
+        id: String(d.id),
+        bookingId: String(d.id),
+        dealId: d.id,
+        deal: d,
+        source: d.jobPost != null ? 'job' : 'offer',
+        jobId: d.jobPost,
+        workerServiceId: d.workerService,
+        title,
+        jobTitle: title,
+        category,
+        clientName: d.clientUsername,
+        clientId: d.myRole === 'client' ? meId : d.clientUsername,
+        clientProfileId: d.client,
+        workerName: d.workerUsername,
+        workerId: svc?.id ?? d.workerService ?? d.worker,
+        workerBioId: d.worker,
+        workerUserId: d.myRole === 'worker' ? meId : d.workerUsername,
+        startDate,
+        durationType,
+        durationCount,
+        date: formatDate(startDate),
+        time: j ? jobDuration(j) : `Per ${priceUnitLabel(payUnit)}`,
+        status: uiStatus,
+        dealStatus: d.status,
+        city,
+        area,
+        location: [area, city].filter(Boolean).join(', ') || '—',
+        pay: formatPriceWithUnit(rate, payUnit),
+        rate,
+        payUnit,
+        total,
+        notes: d.openingOffer?.message || '',
+        createdAt: d.createdAt,
+        agreedAt: d.agreedAt,
+        completedAt: d.completedAt,
+        paymentStatus: localPayment?.paymentStatus || 'unpaid',
+        paymentMethod: localPayment?.paymentMethod || null,
+        transactionId: localPayment?.transactionId || null,
+        paidAt: localPayment?.paidAt ? formatDate(localPayment.paidAt) : null,
+      };
+    };
+
+    const dealToOfferView = (d) => {
+      const svc = d.workerService != null ? publicWorkerByServiceId.get(d.workerService) : publicWorkerByBioId.get(d.worker);
+      const isBookedOrDone = ['agreed', 'in_progress', 'completed'].includes(d.status);
+      const uiStatus =
+        d.status === 'agreed' || d.status === 'in_progress'
+          ? 'accepted'
+          : d.status === 'negotiating'
+          ? 'pending'
+          : d.status;
+
+      return {
+        id: d.id,
+        deal: d,
+        clientId: d.client,
+        clientName: d.clientUsername,
+        city: svc?.city || '',
+        area: svc?.area || '',
+        workerId: svc?.id ?? d.workerService ?? d.worker,
+        workerServiceId: d.workerService,
+        workerBioId: d.worker,
+        workerName: d.workerUsername,
+        category: d.serviceCategory || svc?.category || 'Service',
+        durationType: d.effectivePriceUnit === 'flat' ? 'task' : d.effectivePriceUnit || 'day',
+        durationCount: 1,
+        startDate: d.agreedAt || d.createdAt,
+        rate: d.effectivePrice,
+        payUnit: d.effectivePriceUnit || 'day',
+        total: d.effectivePrice,
+        note: d.latestOffer?.message || '',
+        status: uiStatus,
+        dealStatus: d.status,
+        bookingId: isBookedOrDone ? String(d.id) : null,
+        offers: d.offers,
+        pendingOffer: d.pendingOffer,
+        canAccept: d.canAccept,
+        canCounter: d.canCounter,
+        canDecline: d.canDecline,
+        canCancel: d.canCancel,
+        canComplete: d.canComplete,
+        isTerminal: d.isTerminal,
+        createdAt: d.createdAt,
+      };
+    };
+
+    const receivedOffers = deals
+      .filter((d) => d.myRole === 'worker' && (d.workerService != null || d.initiatedBy === 'client'))
+      .map(dealToOfferView);
+
+    const sentOffers = deals
+      .filter((d) => d.myRole === 'client' && (d.workerService != null || d.initiatedBy === 'client'))
+      .map(dealToOfferView);
+
+    const confirmedWorkerBookings = deals
+      .filter((d) => d.myRole === 'worker' && ['agreed', 'in_progress', 'completed'].includes(d.status))
+      .map(dealToBookingView);
+
+    const confirmedClientBookings = deals
+      .filter((d) => d.myRole === 'client' && ['agreed', 'in_progress', 'completed'].includes(d.status))
+      .map(dealToBookingView);
 
     const reviewView = (r) => ({ ...r, date: formatDate(r.date) });
-    const receivedOffers = db.offers.filter((o) => o.workerId === meId);
 
     const notificationView = (n) => ({ ...n, timeAgo: timeAgo(n.createdAt) });
     const myNotificationsRaw = db.notifications.filter((n) => n.userId === meId);
@@ -779,41 +957,76 @@ export function MarketplaceProvider({ children }) {
       .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
 
     return {
+      deals,
+      getDeal: (id) =>
+        deals.find((d) => String(d.id) === String(id) || `deal-${d.id}` === String(id)) || null,
       myWorkerProfile,
       listedWorkers: publicWorkers.filter((w) => w.isOnDuty && w.workerBioId !== (user?.workerBioId ?? null)),
       myJobs: jobs.filter((j) => j.isMine).map(jobView),
       openJobs: jobs
         .filter((j) => j.status === 'Open' && !j.isMine)
-        .map((j) => ({ ...jobView(j), applied: appliedJobIds.has(j.id) })),
-      myApplications: myApplicationsRaw.map((a) => {
-        const j = jobById.get(a.jobId);
+        .map((j) => {
+          const myDeal = myJobDeals.find((d) => d.jobPost === j.id) || null;
+          return {
+            ...jobView(j),
+            applied: activeAppliedJobIds.has(j.id),
+            myDeal,
+          };
+        }),
+      myApplications: myJobDeals.map((d) => {
+        const j = jobById.get(d.jobPost);
+        const isAccepted = ['agreed', 'in_progress', 'completed'].includes(d.status);
+        const uiStatus = isAccepted ? 'accepted' : d.status === 'negotiating' ? 'pending' : d.status;
         return {
-          id: a.id,
-          jobId: a.jobId,
-          title: j?.title ?? 'Job no longer available',
-          clientName: j?.clientName ?? '—',
-          category: j?.category ?? '',
-          city: j?.city ?? '',
-          duration: j ? jobDuration(j) : '—',
-          startDate: j?.startDate ?? '',
-          status: a.status,
-          appliedDate: formatDate(a.appliedAt),
+          id: d.id,
+          deal: d,
+          jobId: d.jobPost,
+          title: d.jobTitle || j?.title || `Job #${d.jobPost}`,
+          clientName: d.clientUsername || j?.clientName || '—',
+          category: j?.category || d.serviceCategory || 'Service',
+          city: j?.city || '—',
+          area: j?.area || '',
+          duration: j ? jobDuration(j) : `Per ${priceUnitLabel(d.effectivePriceUnit)}`,
+          startDate: j?.startDate || d.createdAt,
+          proposedRate: d.effectivePrice,
+          priceUnit: d.effectivePriceUnit,
+          agreedPrice: d.agreedPrice,
+          status: uiStatus,
+          dealStatus: d.status,
+          offers: d.offers,
+          pendingOffer: d.pendingOffer,
+          canAccept: d.canAccept,
+          canCounter: d.canCounter,
+          canDecline: d.canDecline,
+          canCancel: d.canCancel,
+          isTerminal: d.isTerminal,
+          bookingId: isAccepted ? String(d.id) : null,
+          appliedDate: formatDate(d.createdAt),
         };
       }),
-      mySchedule: db.bookings.filter((b) => b.workerId === meId).map(scheduleView),
-      myBookingsAsClient: db.bookings.filter((b) => b.clientId === meId).map(bookingView),
+      mySchedule: confirmedWorkerBookings,
+      myBookingsAsClient: confirmedClientBookings,
       receivedOffers,
-      pendingOfferCount: receivedOffers.filter((o) => o.status === 'pending').length,
-      sentOffers: db.offers.filter((o) => o.clientId === meId),
+      pendingOfferCount: receivedOffers.filter((o) => o.dealStatus === 'negotiating').length,
+      sentOffers,
       clientReviews: db.reviews.filter((r) => r.clientId === meId).map(reviewView),
       workerReviews: db.reviews.filter((r) => r.workerId === meId).map(reviewView),
-      // Looks in the public listing (real backend data); reviews stay empty until task 18 ships.
-      getWorker: (id) => publicWorkers.find((w) => String(w.id) === String(id)) || null,
-      getWorkerReviews: (id) => db.reviews.filter((r) => r.workerId === id).map(reviewView),
+      getWorker: (id) =>
+        publicWorkers.find(
+          (w) =>
+            String(w.id) === String(id) ||
+            String(w.workerBioId) === String(id) ||
+            w.username === String(id)
+        ) || null,
+      getWorkerReviews: (id) => db.reviews.filter((r) => String(r.workerId) === String(id)).map(reviewView),
       myServices: apiServices,
-      // Raw booking record (BookingDetail/Checkout format the fields they need themselves).
-      getBooking: (id) => db.bookings.find((b) => b.id === id) || null,
-      // Every worker profile, unfiltered (on-duty or not, verified or not) — for the admin panel.
+      getBooking: (id) => {
+        const matchedDeal = deals.find(
+          (d) => String(d.id) === String(id) || `deal-${d.id}` === String(id)
+        );
+        if (matchedDeal) return dealToBookingView(matchedDeal);
+        return db.bookings.find((b) => String(b.id) === String(id)) || null;
+      },
       allWorkers: db.workers,
       myConversations: myConversationsRaw,
       unreadMessageCount: myConversationsRaw.reduce((sum, c) => sum + c.unread, 0),
@@ -823,7 +1036,7 @@ export function MarketplaceProvider({ children }) {
       myNotifications: myNotificationsRaw.map(notificationView),
       unreadNotificationCount: myNotificationsRaw.filter((n) => !n.isRead).length,
     };
-  }, [db, jobs, user, meId, publicWorkers, apiServices]);
+  }, [db, jobs, deals, user, meId, publicWorkers, apiServices]);
 
   return (
     <MarketplaceContext.Provider
@@ -834,15 +1047,27 @@ export function MarketplaceProvider({ children }) {
         workersStatus,
         refreshWorkers: loadPublicWorkers,
         servicesStatus,
+        dealsStatus,
+        refreshDeals: loadDeals,
+        refreshDeal,
         postWorkerService,
+        toggleWorkerServiceAvailability,
+        removeWorkerService,
         upsertWorkerProfile,
         setWorkerDuty,
         setWorkerVerification,
         createJob,
+        patchJob,
+        removeJob,
         applyToJob,
         acceptApplicant,
         createOffer,
         respondToOffer,
+        sendDealCounterOffer,
+        acceptDealOffer,
+        declineDealOffer,
+        cancelActiveDeal,
+        completeActiveDeal,
         addReview,
         startConversation,
         sendMessage,

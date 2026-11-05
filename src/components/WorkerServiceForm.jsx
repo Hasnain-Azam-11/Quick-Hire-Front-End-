@@ -3,6 +3,7 @@ import { ArrowLeft, Loader2, Send } from 'lucide-react';
 import { Button } from './Button';
 import { describeApiError } from '../api/auth';
 import { CITIES } from '../constants/categories';
+import { PRICE_UNIT_CHOICES } from '../constants/hiring';
 
 const controlClass = (error) =>
   `w-full px-4 py-3 bg-[#F5F5F5] border-2 rounded-xl text-sm transition-all focus:outline-none focus:ring-4 ${
@@ -34,7 +35,7 @@ function validate(form) {
   return errors;
 }
 
-// One service a worker offers (worker.WorkerService): category, description, city, area, rate, availability.
+// One service a worker offers (worker.WorkerService): category, description, city, area, rate, price_unit, availability.
 export default function WorkerServiceForm({ categories, defaultCategory = '', defaultCity = '', submitLabel = 'Post service', onPost, onBack }) {
   const [form, setForm] = useState({
     category: categories.includes(defaultCategory) ? defaultCategory : categories.length === 1 ? categories[0] : '',
@@ -42,6 +43,7 @@ export default function WorkerServiceForm({ categories, defaultCategory = '', de
     city: defaultCity,
     area: '',
     rate: '',
+    priceUnit: 'day',
     isAvailable: true,
   });
   const [errors, setErrors] = useState({});
@@ -79,7 +81,7 @@ export default function WorkerServiceForm({ categories, defaultCategory = '', de
         description: fields.job_description,
         city: fields.city,
         area: fields.area,
-        rate: fields.rate,
+        rate: fields.rate || fields.price_unit,
       });
       setServerError(formError || (Object.keys(fields).length ? '' : 'Something went wrong. Please try again.'));
     } finally {
@@ -95,7 +97,7 @@ export default function WorkerServiceForm({ categories, defaultCategory = '', de
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
         <Field label="Category" error={errors.category}>
           <select value={form.category} onChange={(e) => set({ category: e.target.value })} className={controlClass(errors.category)}>
             <option value="">Select a category</option>
@@ -104,15 +106,29 @@ export default function WorkerServiceForm({ categories, defaultCategory = '', de
             ))}
           </select>
         </Field>
-        <Field label="Your daily rate (PKR)" error={errors.rate}>
+        <Field label="Your rate (PKR)" error={errors.rate}>
           <input
             type="number"
-            min="0"
+            min="1"
+            step="any"
             value={form.rate}
             onChange={(e) => set({ rate: e.target.value })}
             placeholder="e.g. 2000"
             className={controlClass(errors.rate)}
           />
+        </Field>
+        <Field label="Price unit">
+          <select
+            value={form.priceUnit}
+            onChange={(e) => set({ priceUnit: e.target.value })}
+            className={controlClass(false)}
+          >
+            {PRICE_UNIT_CHOICES.map((u) => (
+              <option key={u.value} value={u.value}>
+                {u.label}
+              </option>
+            ))}
+          </select>
         </Field>
       </div>
 

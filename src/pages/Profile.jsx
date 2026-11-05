@@ -59,10 +59,11 @@ function ActivityLink({ to, icon: Icon, label, count }) {
 // backend keeps for this account (picture, phone, rating) next to the account's username and email.
 export default function Profile() {
   const { user, roles } = useAuth();
-  const { myJobs, sentOffers, clientReviews, myWorkerProfile } = useMarketplace();
+  const { myJobs, sentOffers, clientReviews, myWorkerProfile, myServices } = useMarketplace();
 
   const isWorker = roles.includes('worker');
   const rating = Number(user.averageRating) || 0;
+  const publicListingId = myServices?.[0]?.id ?? user.workerBioId ?? user.id;
 
   return (
     <PageShell>
@@ -125,7 +126,7 @@ export default function Profile() {
                 <Link to="/worker/dashboard">
                   <Button variant="primary" fullWidth className="text-xs py-2.5 font-semibold">Worker dashboard</Button>
                 </Link>
-                <Link to={`/worker-profile/${user.id}`}>
+                <Link to={`/worker-profile/${publicListingId}`}>
                   <Button variant="outline" fullWidth className="text-xs py-2.5 font-semibold">View public listing</Button>
                 </Link>
               </div>

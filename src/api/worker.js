@@ -56,6 +56,12 @@ export async function patchWorkerBio(id, fields) {
   return data;
 }
 
+// GET /worker/workerBio/ -> list all worker bios (public fields only, cnic omitted)
+export async function fetchWorkerBios() {
+  const { data } = await client.get(WORKER_ENDPOINTS.bio);
+  return unwrapList(data);
+}
+
 // GET /worker/workerBio/<id>/ -> the values for the "About you" form
 export async function fetchWorkerBio(id) {
   const { data } = await client.get(`${WORKER_ENDPOINTS.bio}${id}/`);
@@ -69,6 +75,10 @@ export async function fetchWorkerBio(id) {
   };
 }
 
+export async function deleteWorkerBio(id) {
+  await client.delete(`${WORKER_ENDPOINTS.bio}${id}/`);
+}
+
 export async function createWorkerService(form) {
   const { data } = await client.post(WORKER_ENDPOINTS.service, {
     category: toBackendCategory(form.category),
@@ -76,7 +86,8 @@ export async function createWorkerService(form) {
     city: form.city,
     area: form.area.trim(),
     rate: Number(form.rate),
-    is_available: form.isAvailable,
+    price_unit: form.priceUnit || form.price_unit || 'day',
+    is_available: form.isAvailable ?? true,
   });
   return data;
 }
@@ -84,14 +95,15 @@ export async function createWorkerService(form) {
 const unwrapList = (data) => (Array.isArray(data) ? data : data?.results ?? []);
 
 // Backend WorkerService (public listing row) -> the shape WorkerCard / WorkerProfile / HireModal use.
-// The model has no subcategories/skills list and one flat `rate` (no per-duration tiers, no price
-// unit) - those mock-only fields are left empty/flat rather than guessed.
 export function workerFromApi(api) {
   const rate = Number(api.rate) || 0;
+  const priceUnit = api.price_unit || 'day';
   return {
     id: api.id,
+    workerServiceId: api.id,
     workerBioId: api.worker,
-    userId: `worker-${api.worker}`,
+    userId: api.worker_username || `worker-${api.worker}`,
+    username: api.worker_username || '',
     name: api.worker_username || 'Worker',
     category: fromBackendCategory(api.category),
     subcategories: [],
@@ -104,8 +116,8 @@ export function workerFromApi(api) {
     reviewsCount: 0,
     verified: !!api.worker_is_verified,
     rate,
-    // Not a real per-duration schedule - just prefills HireModal with the worker's one asking rate.
-    rates: { hour: rate, day: rate, week: rate, month: rate },
+    priceUnit,
+    rates: { hour: rate, day: rate, week: rate, month: rate, flat: rate },
     isOnDuty: !!api.is_available,
     picture: mediaUrl(api.worker_picture),
     completedJobs: 0,
@@ -126,6 +138,11 @@ export async function fetchAllWorkerServices() {
   return unwrapList(data);
 }
 
+export async function fetchWorkerService(id) {
+  const { data } = await client.get(`${WORKER_ENDPOINTS.service}${id}/`);
+  return data;
+}
+
 export async function fetchMyWorkerServices(workerBioId) {
   const all = await fetchAllWorkerServices();
   return all.filter((s) => s.worker === workerBioId);
@@ -138,7 +155,17 @@ export async function updateWorkerService(id, form) {
     city: form.city,
     area: form.area.trim(),
     rate: Number(form.rate),
+    price_unit: form.priceUnit || form.price_unit || 'day',
     is_available: form.isAvailable,
   });
   return data;
+}
+
+export async function patchWorkerService(id, fields) {
+  const { data } = await client.patch(`${WORKER_ENDPOINTS.service}${id}/`, fields);
+  return data;
+}
+
+export async function deleteWorkerService(id) {
+  await client.delete(`${WORKER_ENDPOINTS.service}${id}/`);
 }

@@ -1,11 +1,11 @@
 import client from './client';
 import { fromBackendCategory, toBackendCategory } from './categories';
-import { isOneOff } from '../constants/hiring';
+import { isOneOff, toBackendPriceUnit } from '../constants/hiring';
 import { mediaUrl } from '../utils/media';
 
-// Client.JobPost: job_description, city, area, category, duration (free text), start_date, status.
-// The model has no title or services, so those are folded into the text fields:
-//   job_description = "Title: ...\nServices: A, B\n\n<description>"
+// Client.JobPost: title, job_description, city, area, category, duration_unit, duration, start_date, status.
+// Subcategory tags ("services" selected in CategoryRequestForm) are folded into job_description:
+//   job_description = "Services: A, B\n\n<description>"
 //   duration        = "3 months" | "1 day" | "2 years" | "Event" | "Task" | "Session" | "Permanent"
 export const JOB_ENDPOINT = '/Client/jobs/';
 
@@ -28,9 +28,8 @@ export function decodeDuration(text) {
   return { durationType: null, durationCount: 1 };
 }
 
-export function encodeDescription({ title = '', services = [], description = '' }) {
+export function encodeDescription({ services = [], description = '' }) {
   const lines = [];
-  if (title.trim()) lines.push(`Title: ${title.trim()}`);
   if (services.length) lines.push(`Services: ${services.join(', ')}`);
   return lines.length ? `${lines.join('\n')}\n\n${description.trim()}` : description.trim();
 }
@@ -57,44 +56,59 @@ export function decodeDescription(text) {
 
 // Website form -> request body for POST /Client/jobs/
 export function jobToApi(form) {
+  const categoryLabel = form.category || 'Service';
+  const services = Array.isArray(form.services) ? form.services : [];
+  const title =
+    (form.title || '').trim() ||
+    (services.length ? `${services.join(' / ')} needed` : `${categoryLabel} help needed`);
+
   return {
-    job_description: encodeDescription(form),
+    title,
+    job_description: encodeDescription({ services, description: form.description || '' }),
     city: form.city,
-    area: form.area.trim(),
+    area: (form.area || '').trim(),
     category: toBackendCategory(form.category),
+    duration_unit: form.durationUnit || toBackendPriceUnit(form.durationType),
     duration: encodeDuration(form.durationType, form.durationCount),
     start_date: form.startDate,
+    status: 'open',
   };
 }
 
 // Backend job -> the shape the pages use. `viewer` says which jobs belong to the signed-in user.
-export function jobFromApi(api, viewer) {
-  const { title, services, description } = decodeDescription(api.job_description);
+export function jobFromApi(api, viewer = {}) {
+  const { title: legacyTitle, services, description } = decodeDescription(api.job_description);
   const { durationType, durationCount } = decodeDuration(api.duration);
   const isMine = viewer.clientProfileId != null && api.client === viewer.clientProfileId;
+  const resolvedTitle =
+    (api.title || '').trim() ||
+    legacyTitle ||
+    (services.length ? `${services.join(' / ')} needed` : `${fromBackendCategory(api.category)} help needed`);
 
   return {
     id: api.id,
     isMine,
+    clientProfileId: api.client,
     clientId: isMine ? viewer.id : `client-${api.client}`,
-    // client_username/picture/rating (task 8) - fall back to the old placeholder for a job
-    // posted before task 8 shipped, or if the owner account was since deleted.
     clientName: isMine ? viewer.name : api.client_username || `Client #${api.client}`,
     clientPicture: mediaUrl(api.client_picture),
     clientRating: Number(api.client_rating) || 0,
     clientType: 'Client',
-    title: title || (services.length ? `${services.join(' / ')} needed` : `${fromBackendCategory(api.category)} help needed`),
+    title: resolvedTitle,
     services,
     category: fromBackendCategory(api.category),
     city: api.city,
     area: api.area,
+    durationUnit: api.duration_unit || toBackendPriceUnit(durationType),
     durationType,
     durationCount,
     durationText: api.duration,
     startDate: api.start_date,
     description,
+    rawStatus: api.status || 'open',
     status: STATUS_LABELS[api.status] || 'Open',
     createdAt: api.created_at,
+    updatedAt: api.updated_at,
     assignedWorkerId: null,
     assignedWorker: '',
     hasReview: false,
@@ -103,12 +117,53 @@ export function jobFromApi(api, viewer) {
 
 const unwrap = (data) => (Array.isArray(data) ? data : data?.results ?? []);
 
-export async function fetchJobs() {
-  const { data } = await client.get(JOB_ENDPOINT);
-  return unwrap(data);
+function nextPath(nextUrl) {
+  if (!nextUrl) return null;
+  try {
+    const parsed = new URL(nextUrl);
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return nextUrl;
+  }
+}
+
+export async function fetchJobs(params = {}) {
+  const { data } = await client.get(JOB_ENDPOINT, { params });
+  if (Array.isArray(data) || params.page != null) {
+    return unwrap(data);
+  }
+  const all = [...unwrap(data)];
+  let cursor = nextPath(data?.next);
+  let pages = 1;
+  while (cursor && pages < 10) {
+    const res = await client.get(cursor);
+    all.push(...unwrap(res.data));
+    cursor = nextPath(res.data?.next);
+    pages += 1;
+  }
+  return all;
+}
+
+export async function fetchJob(id) {
+  const { data } = await client.get(`${JOB_ENDPOINT}${id}/`);
+  return data;
 }
 
 export async function postJob(form) {
   const { data } = await client.post(JOB_ENDPOINT, jobToApi(form));
   return data;
+}
+
+export async function updateJob(id, fields) {
+  const { data } = await client.patch(`${JOB_ENDPOINT}${id}/`, fields);
+  return data;
+}
+
+export async function replaceJob(id, payload) {
+  const { data } = await client.put(`${JOB_ENDPOINT}${id}/`, payload);
+  return data;
+}
+
+export async function deleteJob(id) {
+  await client.delete(`${JOB_ENDPOINT}${id}/`);
 }

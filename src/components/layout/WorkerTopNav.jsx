@@ -52,7 +52,7 @@ function Badge({ count }) {
 export default function WorkerTopNav() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { profile, pendingOfferCount, setWorkerDuty } = useWorkerData();
+  const { profile, services, pendingOfferCount, setWorkerDuty } = useWorkerData();
   const { unreadMessageCount } = useMarketplace();
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -61,6 +61,7 @@ export default function WorkerTopNav() {
   const isOnDuty = profile?.isOnDuty ?? true;
   const name = user?.name || "Worker";
   const firstName = name.split(" ")[0];
+  const publicListingId = services?.[0]?.id ?? user?.workerBioId ?? user?.id;
 
   // Close the profile menu on outside click or Escape.
   useEffect(() => {
@@ -171,7 +172,7 @@ export default function WorkerTopNav() {
 
                 <Link
                   role="menuitem"
-                  to={`/worker-profile/${user?.id}`}
+                  to={`/worker-profile/${publicListingId}`}
                   onClick={() => setMenuOpen(false)}
                   className={menuItemClass}
                 >

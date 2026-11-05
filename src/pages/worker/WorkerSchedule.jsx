@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useWorkerData } from '../../context/WorkerDataContext';
 import { StatusPill } from '../../components/StatusPill';
+import { Button } from '../../components/Button';
 import { Clock, MapPin, User, CheckCircle2 } from 'lucide-react';
 import { endDateFor, parseDate } from '../../constants/hiring';
 
@@ -157,6 +159,11 @@ export default function WorkerSchedule() {
                   <div className="text-xs text-gray-400">Rate</div>
                   <div className="font-bold text-[#FF6B00] text-lg">{item.pay}</div>
                 </div>
+                <Link to={`/bookings/${item.id}`}>
+                  <Button variant="outline" className="text-xs py-2 px-4 font-semibold">
+                    View Deal
+                  </Button>
+                </Link>
                 <div className="w-10 h-10 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center">
                   <CheckCircle2 className="w-6 h-6" />
                 </div>

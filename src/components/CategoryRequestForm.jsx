@@ -115,11 +115,11 @@ export default function CategoryRequestForm({ category, onBrowseWorkers }) {
     } catch (err) {
       const { form: formError, fields } = describeApiError(err);
       setErrors({
-        description: fields.job_description,
+        description: fields.job_description || fields.title,
         city: fields.city,
         area: fields.area,
         startDate: fields.start_date,
-        durationCount: fields.duration,
+        durationCount: fields.duration || fields.duration_unit,
       });
       setServerError(
         fields.category
