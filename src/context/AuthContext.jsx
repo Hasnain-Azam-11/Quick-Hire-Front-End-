@@ -1,33 +1,48 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { clearToken, getToken, setToken } from '../api/token';
-import { loginFromApi, registerClient, requestToken } from '../api/auth';
+import {
+  clearAuthSession,
+  getAccessToken,
+  getAuthSession,
+  getRefreshToken,
+  onAuthFailure,
+  setAuthSession,
+} from '../api/token';
+import { loginFromApi, logoutClient, registerClient, requestToken } from '../api/auth';
 import { fetchMe, meFromApi } from '../api/profile';
 
 const AuthContext = createContext(null);
 
 const USER_KEY = 'quickhire_user';
 const USERS_KEY = 'quickhire_users';
-const LEGACY_ROLE_KEY = 'quickhire_role';
 
 const newId = () => `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-// Accepts the old single-`role` shape and returns `{ roles, activeRole }`.
+// Accepts the old single-`role` shape and returns `{ roles, activeRole, isWorker }`.
 function normalizeUser(raw) {
   if (!raw || typeof raw !== 'object') return null;
 
   const legacyRole = raw.role;
-  let roles = Array.isArray(raw.roles) ? [...raw.roles] : legacyRole === 'worker' ? ['client', 'worker'] : ['client'];
+  const workerFlag = Boolean(raw.isWorker || raw.workerBioId != null || legacyRole === 'worker');
+  let roles = Array.isArray(raw.roles)
+    ? [...raw.roles]
+    : workerFlag
+    ? ['client', 'worker']
+    : ['client'];
   if (!roles.includes('client')) roles = ['client', ...roles];
+  if (workerFlag && !roles.includes('worker')) roles = [...roles, 'worker'];
 
+  const isWorker = roles.includes('worker');
   const activeRole = roles.includes(raw.activeRole)
     ? raw.activeRole
     : roles.includes(legacyRole)
     ? legacyRole
+    : isWorker
+    ? 'worker'
     : 'client';
 
-  const next = { ...raw, roles, activeRole };
+  const next = { ...raw, roles, activeRole, isWorker };
   delete next.role;
-  if (!next.id) next.id = newId();
+  if (!next.id) next.id = raw.username || newId();
   return next;
 }
 
@@ -48,48 +63,94 @@ function writeUsers(list) {
   }
 }
 
-// The backend only stores the credentials and client profile, so the rest of the account
-// (full name, roles, ...) is kept per username in this browser's registry.
 const findProfile = (username) => readUsers().find((u) => u.username === username) || null;
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
-      // No token means not signed in (this also drops sessions from the old mock login).
-      if (!getToken()) return null;
-      return normalizeUser(JSON.parse(localStorage.getItem(USER_KEY)));
+      const session = getAuthSession();
+      if (!session.access) return null;
+
+      const cached = JSON.parse(sessionStorage.getItem(USER_KEY));
+      const base =
+        cached && typeof cached === 'object'
+          ? cached
+          : {
+              id: session.clientProfileId ? `client-${session.clientProfileId}` : 'me',
+              username: '',
+              name: '',
+              email: '',
+              phone: '',
+              city: '',
+              accountType: 'individual',
+              roles: session.isWorker ? ['client', 'worker'] : ['client'],
+              activeRole: session.isWorker ? 'worker' : 'client',
+            };
+
+      const roles = session.isWorker
+        ? Array.from(new Set([...(base.roles || ['client']), 'worker']))
+        : base.roles || ['client'];
+
+      return normalizeUser({
+        ...base,
+        roles,
+        isWorker: session.isWorker,
+        clientProfileId: session.clientProfileId ?? base.clientProfileId ?? null,
+        workerBioId: session.workerBioId ?? base.workerBioId ?? null,
+      });
     } catch (e) {
-      console.error('Error loading user from localStorage:', e);
+      console.error('Error loading user from sessionStorage:', e);
       return null;
     }
   });
 
-  // Keep the session and the local account registry in sync.
+  // Listen for token refresh failures from the Axios interceptor.
+  useEffect(() => {
+    return onAuthFailure(() => {
+      setUser(null);
+    });
+  }, []);
+
+  // Keep sessionStorage and the local account registry in sync with `user`.
   useEffect(() => {
     try {
-      localStorage.removeItem(LEGACY_ROLE_KEY);
       if (!user) {
-        localStorage.removeItem(USER_KEY);
+        sessionStorage.removeItem(USER_KEY);
         return;
       }
-      localStorage.setItem(USER_KEY, JSON.stringify(user));
-      const others = readUsers().filter((u) => u.id !== user.id);
-      writeUsers([...others, user]);
+      sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+      setAuthSession({
+        clientProfileId: user.clientProfileId ?? null,
+        workerBioId: user.workerBioId ?? null,
+        isWorker: Boolean(user.isWorker || user.roles?.includes('worker') || user.workerBioId != null),
+      });
+      if (user.username) {
+        const others = readUsers().filter((u) => u.id !== user.id && u.username !== user.username);
+        writeUsers([...others, user]);
+      }
     } catch (e) {
-      console.error('Error saving user to localStorage:', e);
+      console.error('Error saving user to sessionStorage:', e);
     }
   }, [user]);
 
-  // On a page refresh (a token but a cached user from last time), quietly refresh from
-  // GET /Client/me/ so the profile shown is current. Silently keeps the cached copy if the
-  // backend can't be reached - this must never log the user out just because of a network blip.
+  // On a page refresh (an access token in sessionStorage), quietly refresh from GET /Client/me/.
   useEffect(() => {
-    if (!user || !getToken()) return;
+    if (!user || !getAccessToken()) return;
     let cancelled = false;
     fetchMe()
       .then((api) => {
         if (cancelled) return;
-        setUser((prev) => (prev ? normalizeUser({ ...prev, ...meFromApi(api) }) : prev));
+        const me = meFromApi(api);
+        setUser((prev) =>
+          prev
+            ? normalizeUser({
+                ...prev,
+                ...me,
+                id: me.username || prev.id,
+                isWorker: Boolean(prev.isWorker || me.workerBioId != null),
+              })
+            : prev
+        );
       })
       .catch(() => {});
     return () => {
@@ -98,34 +159,45 @@ export function AuthProvider({ children }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // GET /Client/me/ merged over a local fallback (roles/activeRole/city aren't on the backend
-  // yet, so they always come from the fallback), plus the authoritative ids/role from the login
-  // response (`session`, from loginFromApi) - this is what makes "is this a worker account"
-  // correct even on a device/browser that has never seen this account before (the local
-  // registry below doesn't travel). Never throws - falls back to local-only data if the backend
-  // can't be reached, so a flaky connection doesn't block signing in.
   const withBackendProfile = async (localFallback, session) => {
+    const isWorker = Boolean(session?.isWorker || session?.workerBioId != null || localFallback.roles?.includes('worker'));
     const roles =
-      session?.isWorker && !localFallback.roles.includes('worker')
+      isWorker && !localFallback.roles.includes('worker')
         ? [...localFallback.roles, 'worker']
         : localFallback.roles;
     const base = {
       ...localFallback,
       roles,
+      isWorker,
       clientProfileId: session?.clientProfileId ?? localFallback.clientProfileId ?? null,
       workerBioId: session?.workerBioId ?? localFallback.workerBioId ?? null,
     };
     try {
-      return normalizeUser({ ...base, ...meFromApi(await fetchMe()) });
+      const me = meFromApi(await fetchMe());
+      return normalizeUser({
+        ...base,
+        ...me,
+        id: me.username || base.id,
+        clientProfileId: me.clientProfileId ?? base.clientProfileId,
+        workerBioId: me.workerBioId ?? base.workerBioId,
+        isWorker: Boolean(base.isWorker || me.workerBioId != null),
+      });
     } catch {
       return normalizeUser(base);
     }
   };
 
-  // Signs in against the backend (POST /api-token-auth/). Rejects with the axios error.
+  // Signs in against POST /Client/login/ and saves access, refresh, client_profile_id,
+  // worker_bio_id, and is_worker in sessionStorage.
   const login = async (username, password) => {
     const session = loginFromApi(await requestToken({ username, password }));
-    setToken(session.token);
+    setAuthSession({
+      access: session.access,
+      refresh: session.refresh,
+      clientProfileId: session.clientProfileId,
+      workerBioId: session.workerBioId,
+      isWorker: session.isWorker,
+    });
     const local = findProfile(username) || {
       id: username,
       username,
@@ -134,17 +206,15 @@ export function AuthProvider({ children }) {
       phone: '',
       city: '',
       accountType: 'individual',
-      roles: ['client'],
-      activeRole: 'client',
+      roles: session.isWorker ? ['client', 'worker'] : ['client'],
+      activeRole: session.isWorker ? 'worker' : 'client',
     };
     const profile = await withBackendProfile(local, session);
     setUser(profile);
     return profile;
   };
 
-  // Creates a client account (POST /Client/registration/), then signs the user in because the
-  // registration response carries no token. Workers add the worker role later via /become-worker.
-  // Resolves `{ user, signedIn }`; rejects with the axios error if registration itself fails.
+  // Creates a client account (POST /Client/registration/), then signs the user in via POST /Client/login/.
   const register = async (form) => {
     const username = form.username.trim();
     const email = form.email.trim();
@@ -152,7 +222,6 @@ export function AuthProvider({ children }) {
     const firstName = form.firstName.trim();
     const lastName = form.lastName.trim();
 
-    // The response is the new ClientProfile: { id, phone_number, profile_picture, average_rating }.
     const created = await registerClient({
       username,
       email,
@@ -182,31 +251,52 @@ export function AuthProvider({ children }) {
 
     try {
       const session = loginFromApi(await requestToken({ username, password: form.password }));
-      setToken(session.token);
+      setAuthSession({
+        access: session.access,
+        refresh: session.refresh,
+        clientProfileId: session.clientProfileId,
+        workerBioId: session.workerBioId,
+        isWorker: session.isWorker,
+      });
       const profile = await withBackendProfile(localFallback, session);
       setUser(profile);
       return { user: profile, signedIn: true };
     } catch {
-      // Account exists; remember the profile so the next manual sign-in restores the name.
       const profile = normalizeUser(localFallback);
       writeUsers([...readUsers().filter((u) => u.id !== profile.id), profile]);
       return { user: profile, signedIn: false };
     }
   };
 
-  const logout = () => {
-    clearToken();
-    setUser(null);
-  };
+  // Calls POST /Client/logout/ with { refresh } and Bearer header, then clears sessionStorage.
+  const logout = useCallback(async () => {
+    const refresh = getRefreshToken();
+    try {
+      if (refresh) {
+        await logoutClient(refresh);
+      }
+    } catch {
+      // Clear local session even if the server token was already expired or blacklisted.
+    } finally {
+      clearAuthSession();
+      setUser(null);
+    }
+  }, []);
 
   const updateProfile = (updatedFields) => {
-    setUser((prev) => (prev ? { ...prev, ...updatedFields } : prev));
+    setUser((prev) => (prev ? normalizeUser({ ...prev, ...updatedFields }) : prev));
   };
 
   const addRole = useCallback((newRole) => {
     setUser((prev) => {
-      if (!prev || prev.roles.includes(newRole)) return prev;
-      return { ...prev, roles: [...prev.roles, newRole], activeRole: newRole };
+      if (!prev) return prev;
+      const roles = prev.roles.includes(newRole) ? prev.roles : [...prev.roles, newRole];
+      return normalizeUser({
+        ...prev,
+        roles,
+        activeRole: newRole,
+        isWorker: newRole === 'worker' ? true : prev.isWorker,
+      });
     });
   }, []);
 
@@ -217,13 +307,17 @@ export function AuthProvider({ children }) {
     });
   }, []);
 
-  // Every account registered on this browser (admin panel's Users list — no backend user list yet).
   const getAllUsers = useCallback(() => readUsers(), []);
 
-  const roles = user?.roles ?? [];
-  const workerEntryPath = !user
+  const session = getAuthSession();
+  const hasAccessToken = Boolean(session.access);
+  const roles = user?.roles ?? (session.isWorker ? ['client', 'worker'] : []);
+  const isWorker = Boolean(user?.isWorker || roles.includes('worker') || session.isWorker);
+  const isAuthenticated = Boolean(user && hasAccessToken);
+
+  const workerEntryPath = !isAuthenticated
     ? '/register?redirect=/become-worker'
-    : roles.includes('worker')
+    : isWorker
     ? '/worker/dashboard'
     : '/become-worker';
 
@@ -233,8 +327,9 @@ export function AuthProvider({ children }) {
         user,
         role: user?.activeRole ?? null,
         roles,
-        isAuthenticated: !!user,
-        hasRole: (r) => roles.includes(r),
+        isWorker,
+        isAuthenticated,
+        hasRole: (r) => (r === 'worker' ? isWorker : roles.includes(r)),
         workerEntryPath,
         login,
         register,

@@ -3,7 +3,8 @@ import client from './client';
 export const ENDPOINTS = {
   register: '/Client/registration/',
   login: '/Client/login/',
-  tokenAuth: '/api-token-auth/',
+  refresh: '/Client/token/refresh/',
+  logout: '/Client/logout/',
 };
 
 function toMultipartIfNeeded(payload) {
@@ -20,31 +21,35 @@ function toMultipartIfNeeded(payload) {
   return { body: payload, config: undefined };
 }
 
-// POST { username, email, password, first_name, last_name, phone_number, profile_picture? } -> created client
-// profile (no token). first_name/last_name are required by the backend as of Phase B task 6.
+// POST { username, email, password, first_name, last_name, phone_number, profile_picture? } -> created client profile.
 export async function registerClient(payload) {
   const { body, config } = toMultipartIfNeeded(payload);
   const { data } = await client.post(ENDPOINTS.register, body, config);
   return data;
 }
 
-// POST { username, password } -> { token, client_profile_id, worker_Bio_id, is_worker } (task 7).
-// Login is the only place that reliably tells us "is this account a worker" on a device/browser
-// that has never seen this account before - the local registry (quickhire_users) doesn't travel.
+// POST /Client/login/ { username, password } -> { access, refresh, token, client_profile_id, worker_bio_id, is_worker }.
 export async function requestToken(credentials) {
   const { data } = await client.post(ENDPOINTS.login, credentials);
   return data;
 }
 
-// Backend login response -> the fields AuthContext needs.
-// NOTE: the backend spells this `worker_Bio_id` (capital B) here but `worker_bio_id` (lowercase)
-// on GET /Client/me/ - reading both until Hasnain picks one and fixes the other.
+// POST /Client/logout/ { refresh } with Bearer header -> 205 Reset Content.
+export async function logoutClient(refresh) {
+  if (!refresh) return;
+  await client.post(ENDPOINTS.logout, { refresh }, { _skipAuthRefresh: true });
+}
+
+// Backend login response -> the fields AuthContext and sessionStorage need.
 export function loginFromApi(data) {
+  const workerBioId = data.worker_bio_id ?? data.worker_Bio_id ?? null;
   return {
-    token: data.token,
+    access: data.access ?? data.token ?? null,
+    refresh: data.refresh ?? null,
+    token: data.token ?? data.access ?? null,
     clientProfileId: data.client_profile_id ?? null,
-    workerBioId: data.worker_Bio_id ?? data.worker_bio_id ?? null,
-    isWorker: !!data.is_worker,
+    workerBioId,
+    isWorker: Boolean(data.is_worker || workerBioId != null),
   };
 }
 
@@ -83,8 +88,9 @@ export function describeApiError(error) {
     result.form = hasBody
       ? `Something went wrong on the server (HTTP ${status}). Check the backend's console for the error.`
       : "The server isn't responding right now. Please make sure the backend is running and try again.";
+  } else {
+    result.form = data?.detail || 'Something went wrong. Please try again.';
   }
-  else result.form = data?.detail || 'Something went wrong. Please try again.';
 
   return result;
 }

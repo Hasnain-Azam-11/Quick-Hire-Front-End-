@@ -3,11 +3,11 @@ import { useAuth } from '../context/AuthContext';
 
 // /dashboard: workers go to their dashboard; everyone else to the home page.
 export default function DashboardRedirect() {
-  const { isAuthenticated, roles } = useAuth();
+  const { isAuthenticated, isWorker, roles } = useAuth();
 
   if (!isAuthenticated) {
-    return <Navigate to="/sign-in" replace />;
+    return <Navigate to="/login" replace />;
   }
 
-  return <Navigate to={roles.includes('worker') ? '/worker/dashboard' : '/'} replace />;
+  return <Navigate to={isWorker || roles.includes('worker') ? '/worker/dashboard' : '/'} replace />;
 }

@@ -42,8 +42,14 @@ export default function SignIn() {
       await login(username.trim(), password);
     } catch (err) {
       const { form } = describeApiError(err);
-      // A 400 from the login endpoint means the credentials were rejected.
-      setErrors({ form: err.response?.status === 400 ? "Incorrect username or password." : form });
+      const status = err.response?.status;
+      // A 400 or 401 from the login endpoint means the credentials were rejected.
+      setErrors({
+        form:
+          status === 400 || status === 401
+            ? err.response?.data?.detail || "Incorrect username or password."
+            : form,
+      });
       setLoading(false);
     }
   };

@@ -55,6 +55,10 @@ export const router = createBrowserRouter([
     element: <Landing />,
   },
   {
+    path: '/login',
+    element: <SignIn />,
+  },
+  {
     path: '/sign-in',
     element: <SignIn />,
   },

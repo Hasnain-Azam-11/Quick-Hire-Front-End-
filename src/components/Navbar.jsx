@@ -13,9 +13,9 @@ export default function Navbar() {
   const isWorker = roles.includes("worker");
   const firstName = user?.name?.split(" ")[0];
 
-  const handleLogout = () => {
-    logout();
-    navigate("/");
+  const handleLogout = async () => {
+    await logout();
+    navigate("/login", { replace: true });
   };
 
   return (

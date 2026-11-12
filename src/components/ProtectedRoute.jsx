@@ -1,14 +1,20 @@
 import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getAuthSession } from '../api/token';
 
-// Guards a group of routes. The URL decides the active role: opening the
-// /worker area as a user who holds both roles switches them into worker mode.
-export default function ProtectedRoute({ allowedRole, guestRedirect = '/sign-in' }) {
-  const { isAuthenticated, role, roles, switchRole } = useAuth();
+// Guards a group of routes based on the stored JWT access token and `is_worker`.
+// Opening the /worker area as a user who holds both roles switches them into worker mode.
+export default function ProtectedRoute({ allowedRole, guestRedirect = '/login' }) {
+  const { isAuthenticated, isWorker, role, roles, switchRole } = useAuth();
   const location = useLocation();
+  const session = getAuthSession();
 
-  const permitted = isAuthenticated && (!allowedRole || roles.includes(allowedRole));
+  const hasAccessToken = Boolean(session.access && isAuthenticated);
+  const workerAllowed = Boolean(isWorker || session.isWorker || roles.includes('worker'));
+  const permitted =
+    hasAccessToken &&
+    (!allowedRole || (allowedRole === 'worker' ? workerAllowed : roles.includes(allowedRole)));
 
   useEffect(() => {
     if (permitted && allowedRole && role !== allowedRole) {
@@ -16,7 +22,7 @@ export default function ProtectedRoute({ allowedRole, guestRedirect = '/sign-in'
     }
   }, [permitted, allowedRole, role, switchRole]);
 
-  if (!isAuthenticated) {
+  if (!hasAccessToken) {
     return <Navigate to={guestRedirect} replace state={{ from: location.pathname + location.search }} />;
   }
 

@@ -82,10 +82,10 @@ export default function WorkerTopNav() {
 
   const toggleDuty = () => setWorkerDuty(user.id, !isOnDuty);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setMenuOpen(false);
-    logout();
-    navigate("/sign-in");
+    await logout();
+    navigate("/login", { replace: true });
   };
 
   const dutyChip = (
