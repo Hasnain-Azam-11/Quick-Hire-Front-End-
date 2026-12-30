@@ -1,8 +1,11 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useWorkerData } from '../../context/WorkerDataContext';
+import { useTeam } from '../../context/TeamContext';
 import { CategoryChip } from '../../components/CategoryChip';
 import JobsStatusNotice from '../../components/JobsStatusNotice';
 import ApplyJobModal from '../../components/ApplyJobModal';
+import VerifiedTeamBadge from '../../components/VerifiedTeamBadge';
 import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
 import { Filter, Users, Search, CheckCircle2, Star } from 'lucide-react';
@@ -15,12 +18,40 @@ const durations = [{ value: 'All', label: 'All' }, ...JOB_DURATION_TYPES.map((d)
 
 export default function WorkerBrowseJobs() {
   const { jobs, jobsStatus, refreshJobs } = useWorkerData();
+  const { workerMode } = useTeam();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedCity, setSelectedCity] = useState('All Cities');
   const [selectedDuration, setSelectedDuration] = useState('All');
   const [applyingJob, setApplyingJob] = useState(null);
+
+  if (workerMode === 'team') {
+    return (
+      <div className="p-8 max-w-3xl">
+        <div className="bg-white rounded-2xl p-8 border border-gray-100 shadow-sm space-y-4">
+          <VerifiedTeamBadge size="md" />
+          <h1 className="text-2xl font-extrabold text-[#0A0A0A]">Public Job Board Is for Independent Workers</h1>
+          <p className="text-sm text-gray-600 leading-relaxed">
+            As a QuickHire Verified Team member, jobs are assigned to you automatically based on your declared available
+            dates — you don&apos;t need to bid on the outside marketplace.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-1">
+            <Link to="/worker/assignments">
+              <Button variant="primary" className="text-sm py-2.5 px-6 font-semibold">
+                Go to My Assignments
+              </Button>
+            </Link>
+            <Link to="/worker/availability">
+              <Button variant="outline" className="text-sm py-2.5 px-5 font-semibold">
+                Update Available Dates
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const filteredJobs = jobs.filter((job) => {
     const matchesCategory = selectedCategory === 'All' || job.category === selectedCategory;

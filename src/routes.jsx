@@ -1,210 +1,158 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 
+// ===== ROOT WRAPPER WITH FLOATING DEMO ROLE SWITCHER =====
+import RootShell from './layouts/RootShell';
+
 // ===== PUBLIC PAGES =====
 import Landing from './pages/Landing';
 import SignIn from './pages/SignIn';
 import Register from './pages/Register';
-import WorkerProfile from './pages/WorkerProfile';
 import CategoryPage from './pages/CategoryPage';
 import BecomeWorker from './pages/BecomeWorker';
 import PublicLayout from './layouts/PublicLayout';
 
-// ===== SIGNED-IN PAGES (all accounts are clients first) =====
+// ===== CLIENT PAGES (Unified Service Requests & Tracking) =====
 import Profile from './pages/Profile';
 import MyRequests from './pages/MyRequests';
 import PostCustomJob from './pages/PostCustomJob';
-import Messages from './pages/Messages';
-import Notifications from './pages/Notifications';
-import Checkout from './pages/Checkout';
-import PaymentHistory from './pages/PaymentHistory';
+import TeamRequestStatus from './pages/TeamRequestStatus';
 
-// ===== WORKER PAGES =====
+// ===== WORKER PAGES (Dual Tracks: Team Member vs Freelancer) =====
 import WorkerLayout from './layouts/WorkerLayout';
-import WorkerHome from './pages/worker/WorkerHome';
-import WorkerBrowseJobs from './pages/worker/WorkerBrowseJobs';
-import WorkerApplications from './pages/worker/WorkerApplications';
-import WorkerOffers from './pages/worker/WorkerOffers';
-import WorkerServices from './pages/worker/WorkerServices';
-import WorkerSchedule from './pages/worker/WorkerSchedule';
-import WorkerReviews from './pages/worker/WorkerReviews';
-import WorkerSettings from './pages/worker/WorkerSettings';
+import TeamWorkerDashboard from './pages/worker/TeamWorkerDashboard';
+import FreelancerDashboard from './pages/worker/FreelancerDashboard';
+import WorkerFinance from './pages/worker/WorkerFinance';
 
-// ===== OTHER PAGES =====
-import BookingDetail from './pages/BookingDetail';
+// ===== GUARDS =====
 import ProtectedRoute from './components/ProtectedRoute';
 import DashboardRedirect from './components/DashboardRedirect';
-import LegacyClientRedirect from './components/LegacyClientRedirect';
 
-// ===== ADMIN PAGES =====
+// ===== ADMIN PAGES (3 Role-Based Panels: Super Admin, Dispatcher, Finance Admin) =====
 import AdminLayout from './layouts/AdminLayout';
 import AdminProtectedRoute from './components/AdminProtectedRoute';
 import AdminSignIn from './pages/admin/AdminSignIn';
 import AdminDashboard from './pages/admin/AdminDashboard';
-import AdminVerifications from './pages/admin/AdminVerifications';
+import AdminWorkerApprovals from './pages/admin/AdminWorkerApprovals';
 import AdminCategories from './pages/admin/AdminCategories';
-import AdminJobs from './pages/admin/AdminJobs';
-import AdminUsers from './pages/admin/AdminUsers';
+import AdminStaff from './pages/admin/AdminStaff';
+import AdminDispatchAlerts from './pages/admin/AdminDispatchAlerts';
+import AdminDispatchLive from './pages/admin/AdminDispatchLive';
+import AdminFinancePayments from './pages/admin/AdminFinancePayments';
+import AdminFinanceDues from './pages/admin/AdminFinanceDues';
+import AdminFinancePayouts from './pages/admin/AdminFinancePayouts';
 
-// ===== ROUTER =====
 export const router = createBrowserRouter([
-  // ============================
-  // 1. PUBLIC ROUTES
-  // ============================
   {
-    path: '/',
-    element: <Landing />,
-  },
-  {
-    path: '/login',
-    element: <SignIn />,
-  },
-  {
-    path: '/sign-in',
-    element: <SignIn />,
-  },
-  {
-    path: '/register',
-    element: <Register />,
-  },
-  {
-    path: '/dashboard',
-    element: <DashboardRedirect />,
-  },
-  {
-    path: '/categories/:categorySlug',
-    element: <CategoryPage />,
-  },
-  {
-    // Viewing a worker profile is open to guests; hiring asks them to sign in.
-    element: <PublicLayout />,
+    element: <RootShell />,
     children: [
-      { path: '/worker-profile/:id', element: <WorkerProfile /> },
-    ],
-  },
-  {
-    // Any signed-in client can add the worker role; guests are sent to register first.
-    element: <ProtectedRoute guestRedirect="/register?redirect=/become-worker" />,
-    children: [{ path: '/become-worker', element: <BecomeWorker /> }],
-  },
-
-  // ============================
-  // 2. SIGNED-IN PAGES (no client dashboard: they use the normal site layout)
-  // ============================
-  {
-    element: <ProtectedRoute />,
-    children: [
+      // ============================
+      // 1. PUBLIC ROUTES (No public worker directory — BR-1 Anti-Leakage)
+      // ============================
+      { path: '/', element: <Landing /> },
+      { path: '/login', element: <SignIn /> },
+      { path: '/sign-in', element: <SignIn /> },
+      { path: '/register', element: <Register /> },
+      { path: '/dashboard', element: <DashboardRedirect /> },
+      { path: '/categories/:categorySlug', element: <CategoryPage /> },
       {
-        element: <PublicLayout />,
-        children: [
-          { path: '/profile', element: <Profile /> },
-          { path: '/my-requests', element: <MyRequests /> },
-          { path: '/post-job', element: <PostCustomJob /> },
-          { path: '/bookings/:id', element: <BookingDetail /> },
-          { path: '/checkout/:bookingId', element: <Checkout /> },
-          { path: '/payments', element: <PaymentHistory /> },
-          { path: '/messages', element: <Messages /> },
-          { path: '/messages/:conversationId', element: <Messages /> },
-          { path: '/notifications', element: <Notifications /> },
-        ],
+        // Worker Onboarding & Verification Gate (Pending until Super Admin classifies as Team or Freelancer)
+        element: <ProtectedRoute guestRedirect="/register?redirect=/become-worker" />,
+        children: [{ path: '/become-worker', element: <BecomeWorker /> }],
       },
-    ],
-  },
-  {
-    // The old client dashboard was removed; keep its URLs working.
-    path: '/client/*',
-    element: <LegacyClientRedirect />,
-  },
 
-  // ============================
-  // 3. WORKER ROUTES (Protected)
-  // ============================
-  {
-    element: <ProtectedRoute allowedRole="worker" />,
-    children: [
+      // ============================
+      // 2. CLIENT ROUTES (Unified Request, Anonymous Bids, Cash Proof, Review)
+      // ============================
       {
-        path: '/worker',
-        element: <WorkerLayout />,
+        element: <ProtectedRoute />,
         children: [
           {
-            index: true,
-            element: <Navigate to="/worker/dashboard" replace />,
-          },
-          {
-            path: 'dashboard',
-            element: <WorkerHome />,
-          },
-          {
-            path: 'jobs',
-            element: <WorkerBrowseJobs />,
-          },
-          {
-            path: 'offers',
-            element: <WorkerOffers />,
-          },
-          {
-            path: 'services',
-            element: <WorkerServices />,
-          },
-          {
-            path: 'applications',
-            element: <WorkerApplications />,
-          },
-          {
-            path: 'schedule',
-            element: <WorkerSchedule />,
-          },
-          {
-            path: 'reviews',
-            element: <WorkerReviews />,
-          },
-          {
-            path: 'settings',
-            element: <WorkerSettings />,
-          },
-          {
-            path: '*',
-            element: <Navigate to="/worker/dashboard" replace />,
+            element: <PublicLayout />,
+            children: [
+              { path: '/profile', element: <Profile /> },
+              { path: '/my-requests', element: <MyRequests /> },
+              { path: '/post-job', element: <PostCustomJob /> },
+              { path: '/requests/:id', element: <TeamRequestStatus /> },
+            ],
           },
         ],
       },
-      {
-        path: '/browse-jobs',
-        element: <Navigate to="/worker/jobs" replace />,
-      },
-    ],
-  },
 
-  // ============================
-  // 4. ADMIN ROUTES (separate mock session — see AdminAuthContext)
-  // ============================
-  {
-    path: '/admin/login',
-    element: <AdminSignIn />,
-  },
-  {
-    element: <AdminProtectedRoute />,
-    children: [
+      // ============================
+      // 3. WORKER ROUTES (Strictly Track-Separated: Team vs Freelancer)
+      // ============================
       {
-        path: '/admin',
-        element: <AdminLayout />,
+        element: <ProtectedRoute allowedRole="worker" />,
         children: [
-          { index: true, element: <Navigate to="/admin/dashboard" replace /> },
-          { path: 'dashboard', element: <AdminDashboard /> },
-          { path: 'verifications', element: <AdminVerifications /> },
-          { path: 'categories', element: <AdminCategories /> },
-          { path: 'jobs', element: <AdminJobs /> },
-          { path: 'users', element: <AdminUsers /> },
-          { path: '*', element: <Navigate to="/admin/dashboard" replace /> },
+          {
+            path: '/worker',
+            element: <WorkerLayout />,
+            children: [
+              {
+                element: <ProtectedRoute allowedRole="worker" allowedWorkerType="team" />,
+                children: [{ path: 'team', element: <TeamWorkerDashboard /> }],
+              },
+              {
+                element: <ProtectedRoute allowedRole="worker" allowedWorkerType="freelancer" />,
+                children: [{ path: 'freelancer', element: <FreelancerDashboard /> }],
+              },
+              { path: 'finance', element: <WorkerFinance /> },
+              { index: true, element: <DashboardRedirect /> },
+              { path: '*', element: <DashboardRedirect /> },
+            ],
+          },
         ],
       },
-    ],
-  },
 
-  // ============================
-  // 5. FALLBACK (404)
-  // ============================
-  {
-    path: '*',
-    element: <Navigate to="/" replace />,
+      // ============================
+      // 4. ROLE-BASED ADMIN PORTAL (BR-10: Super Admin, Dispatcher, Finance Admin)
+      // ============================
+      { path: '/admin/login', element: <AdminSignIn /> },
+      {
+        element: <AdminProtectedRoute />,
+        children: [
+          {
+            path: '/admin',
+            element: <AdminLayout />,
+            children: [
+              // Super Admin Only
+              {
+                element: <AdminProtectedRoute allowedRoles={['super_admin']} />,
+                children: [
+                  { path: 'dashboard', element: <AdminDashboard /> },
+                  { path: 'workers', element: <AdminWorkerApprovals /> },
+                  { path: 'categories', element: <AdminCategories /> },
+                  { path: 'staff', element: <AdminStaff /> },
+                ],
+              },
+              // Dispatcher (+ Super Admin override)
+              {
+                element: <AdminProtectedRoute allowedRoles={['super_admin', 'dispatcher']} />,
+                children: [
+                  { path: 'dispatch/alerts', element: <AdminDispatchAlerts /> },
+                  { path: 'dispatch/live', element: <AdminDispatchLive /> },
+                ],
+              },
+              // Finance Admin (+ Super Admin override)
+              {
+                element: <AdminProtectedRoute allowedRoles={['super_admin', 'finance']} />,
+                children: [
+                  { path: 'finance/payments', element: <AdminFinancePayments /> },
+                  { path: 'finance/dues', element: <AdminFinanceDues /> },
+                  { path: 'finance/payouts', element: <AdminFinancePayouts /> },
+                ],
+              },
+              { index: true, element: <Navigate to="/admin/dashboard" replace /> },
+              { path: '*', element: <Navigate to="/admin/dashboard" replace /> },
+            ],
+          },
+        ],
+      },
+
+      // ============================
+      // 5. FALLBACK
+      // ============================
+      { path: '*', element: <Navigate to="/" replace /> },
+    ],
   },
 ]);

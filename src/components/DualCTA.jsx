@@ -25,17 +25,17 @@ export default function DualCTA() {
                 Need something done?
               </h3>
               <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
-                Connect with background-checked local professionals for house cleaning, childcare, moving, handyman work, and event staffing.
+                Tell us what you need and get auto-matched to a QuickHire Verified Team worker at a fixed price — backed by a standby replacement.
               </p>
 
               <div className="space-y-2 text-xs text-gray-300 pt-2">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#FF6B00]" />
-                  <span>Free to post tasks & browse profile ratings</span>
+                  <span>Fixed upfront pricing &amp; verified in-house team</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#FF6B00]" />
-                  <span>Transparent daily & hourly rates</span>
+                  <span>Outside marketplace fallback if the team is fully booked</span>
                 </div>
               </div>
             </div>
@@ -65,17 +65,17 @@ export default function DualCTA() {
                 Want to earn money?
               </h3>
               <p className="text-white/90 text-sm sm:text-base leading-relaxed">
-                Offer your skills, set your own availability and daily rates, and get hired by top clients in your city.
+                Apply to join the QuickHire Verified Team on a monthly salary or per-task basis — or work independently on our marketplace.
               </p>
 
               <div className="space-y-2 text-xs text-white/90 pt-2">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-white" />
-                  <span>Keep 100% of your listed earnings</span>
+                  <span>Choose Monthly Salary or Task-Based team pay</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-white" />
-                  <span>Flexible schedule — work when you want</span>
+                  <span>Set your available dates — we send jobs straight to you</span>
                 </div>
               </div>
             </div>

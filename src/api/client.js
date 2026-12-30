@@ -6,6 +6,8 @@ import {
   notifyAuthFailure,
   setTokens,
 } from './token';
+import { USE_MOCK_API } from './config';
+import { mockAdapter } from './mockServer';
 
 // In development this is "/backend" (proxied to Django by Vite, see vite.config.js),
 // or override via VITE_API_URL / VITE_API_BASE_URL (e.g. "http://127.0.0.1:8000").
@@ -22,6 +24,9 @@ const client = axios.create({
   baseURL,
   timeout: 15000,
   headers: { 'Content-Type': 'application/json' },
+  // When USE_MOCK_API is true (see src/api/config.js), requests stay inside the browser
+  // via mockServer.js so the frontend runs completely independent of the Django backend.
+  ...(USE_MOCK_API ? { adapter: mockAdapter } : {}),
 });
 
 // Send `Authorization: Bearer <access>` on every request when an access token is stored.

@@ -3,15 +3,15 @@ import heroShowcaseImg from "../assets/hero_showcase.png";
 const steps = [
   {
     num: "1",
-    text: "Choose a worker by price, skills, and reviews"
+    text: "Describe your task & date and see the fixed QuickHire Team price upfront"
   },
   {
     num: "2",
-    text: "Schedule a worker as early as today"
+    text: "We auto-assign a QuickHire Verified Team worker plus a standby backup"
   },
   {
     num: "3",
-    text: "Chat, pay, and review all in one place"
+    text: "If our team is booked out, seamlessly switch to outside marketplace workers"
   }
 ];
 

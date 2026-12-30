@@ -1,13 +1,12 @@
 import { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { ArrowLeft, BadgeCheck, Loader2, Pencil } from 'lucide-react';
+import { Link, Navigate } from 'react-router-dom';
+import { ArrowLeft, BadgeCheck, Clock, ShieldCheck, XCircle } from 'lucide-react';
 import { Button } from '../components/Button';
-import WorkerServiceForm from '../components/WorkerServiceForm';
+import { StatusPill } from '../components/StatusPill';
 import { useAuth } from '../context/AuthContext';
-import { useMarketplace } from '../context/MarketplaceContext';
-import { describeApiError } from '../api/auth';
-import { BACKEND_CATEGORIES } from '../api/categories';
-import { CNIC_PATTERN, GENDERS, createWorkerBio, fetchWorkerBio, formatCnic, updateWorkerBio } from '../api/worker';
+import { usePlatform } from '../context/PlatformContext';
+import { CITIES } from '../constants/categories';
+import { CNIC_PATTERN, GENDERS, formatCnic } from '../api/worker';
 
 const controlClass = (error) =>
   `w-full px-4 py-3 bg-[#F5F5F5] border-2 rounded-xl text-sm transition-all focus:outline-none focus:ring-4 ${
@@ -16,153 +15,154 @@ const controlClass = (error) =>
       : 'border-gray-200 focus:border-[#FF6B00] focus:ring-[#FF6B00]/20'
   }`;
 
-function Field({ label, hint, error, children }) {
-  return (
-    <div>
-      <label className="block text-sm font-medium text-[#0A0A0A] mb-2">
-        {label}
-        {hint && <span className="text-gray-400 font-normal"> {hint}</span>}
-      </label>
-      {children}
-      {error && <p className="mt-1.5 text-xs text-[#EF4444]">{error}</p>}
-    </div>
-  );
-}
-
-function validateBio(form) {
-  const errors = {};
-  if (!CNIC_PATTERN.test(form.cnic)) errors.cnic = 'Use the format 12345-1234567-1.';
-  const age = Number(form.age);
-  if (!(age >= 18 && age <= 100)) errors.age = 'Age must be between 18 and 100.';
-  if (form.yearsOfExperience === '' || Number(form.yearsOfExperience) < 0) errors.yearsOfExperience = 'Enter your years of experience (0 if new).';
-  if (!form.expertiseCategory) errors.expertiseCategory = 'Choose your main area of expertise.';
-  return errors;
-}
-
-// Two steps, matching the backend: 1) the worker bio (WorkerBio), 2) the first service (WorkerService).
+// FR-2: Single Worker Onboarding & Verification Gate.
+// Submitting WorkerBio sets verification_status = pending; unverified workers cannot receive tasks or bid
+// until Super Admin approves them as either a salaried Team Member or an independent Freelancer.
 export default function BecomeWorker() {
-  const navigate = useNavigate();
-  const { user, roles, addRole, updateProfile } = useAuth();
-  const { upsertWorkerProfile, postWorkerService } = useMarketplace();
+  const { user, workerBio, isWorker, workerHomePath } = useAuth();
+  const { categories, submitWorkerBio } = usePlatform();
 
-  // The bio can only be created once; if it already exists (an earlier attempt), go straight to the service.
-  const [step, setStep] = useState(user?.workerBioId ? 2 : 1);
-  const [bioForm, setBioForm] = useState({
-    cnic: '',
-    age: '',
-    yearsOfExperience: '',
-    gender: '',
-    expertiseCategory: user?.workerBio?.expertiseCategory || user?.workerBio?.expertiseCategories?.[0] || '',
-    bio: user?.workerBio?.bio || '',
+  const activeCategories = categories.filter((c) => c.is_active);
+  const [resubmitting, setResubmitting] = useState(false);
+
+  const [form, setForm] = useState({
+    cnic: workerBio?.cnic || '',
+    age: workerBio?.age ? String(workerBio.age) : '',
+    gender: workerBio?.gender || 'M',
+    city: workerBio?.city || user?.city || CITIES[0],
+    area: workerBio?.area || '',
+    category_id: workerBio?.category_id || activeCategories[0]?.id || '',
+    years_of_experience: workerBio?.years_of_experience != null ? String(workerBio.years_of_experience) : '',
+    bio: workerBio?.bio || '',
   });
   const [errors, setErrors] = useState({});
-  const [serverError, setServerError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [loadingSaved, setLoadingSaved] = useState(false);
-  const [loadError, setLoadError] = useState('');
 
-  // Once the bio exists on the server, "About you" is an edit (PATCH) rather than a new bio.
-  const hasSavedBio = Boolean(user?.workerBioId);
-
-  if (roles.includes('worker')) {
-    return <Navigate to="/worker/dashboard" replace />;
+  if (isWorker) {
+    return <Navigate to={workerHomePath} replace />;
   }
 
-  const setBio = (patch) => {
-    setBioForm((prev) => ({ ...prev, ...patch }));
+  // Pending Verification Gate screen
+  if (workerBio?.verification_status === 'pending' && !resubmitting) {
+    const cat = categories.find((c) => c.id === workerBio.category_id);
+    return (
+      <div className="min-h-screen bg-[#F5F5F5] py-12 px-6">
+        <div className="max-w-2xl mx-auto space-y-6">
+          <Link to="/my-requests" className="inline-flex items-center gap-2 text-sm font-semibold text-gray-500! hover:text-[#FF6B00]!">
+            <ArrowLeft size={16} />
+            Back to Client Dashboard
+          </Link>
+
+          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-8 text-center space-y-5">
+            <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+              <Clock className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <StatusPill status="pending">VERIFICATION PENDING</StatusPill>
+              <h1 className="text-2xl font-extrabold text-[#0A0A0A]">Application Under Super Admin Review</h1>
+              <p className="text-sm text-gray-600 max-w-md mx-auto">
+                Your CNIC and worker profile have been submitted. Once Super Admin verifies your details, they will
+                approve you as either a <strong>Salaried QuickHire Pro Team Member</strong> or an{' '}
+                <strong>Independent Freelancer (15% fee)</strong>.
+              </p>
+            </div>
+
+            <div className="bg-[#FAFBFD] border border-gray-100 rounded-2xl p-4 text-left grid sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <span className="text-gray-400">Specialty Category</span>
+                <div className="font-bold text-[#0A0A0A]">{cat?.name || '—'}</div>
+              </div>
+              <div>
+                <span className="text-gray-400">City &amp; Area</span>
+                <div className="font-bold text-[#0A0A0A]">{workerBio.area}, {workerBio.city}</div>
+              </div>
+              <div>
+                <span className="text-gray-400">CNIC (Private)</span>
+                <div className="font-mono font-bold text-[#0A0A0A]">{workerBio.cnic}</div>
+              </div>
+              <div>
+                <span className="text-gray-400">Experience</span>
+                <div className="font-bold text-[#0A0A0A]">{workerBio.years_of_experience} years</div>
+              </div>
+            </div>
+
+            <div className="bg-sky-50 border border-sky-200 text-sky-800 rounded-xl p-3 text-xs">
+              <strong>Demo Tip:</strong> Use the bottom-right <strong>Demo Switcher</strong> to switch to{' '}
+              <strong>Super Admin</strong> and approve this application as Team or Freelancer — this tab updates live!
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Rejected screen with option to resubmit
+  if (workerBio?.verification_status === 'rejected' && !resubmitting) {
+    return (
+      <div className="min-h-screen bg-[#F5F5F5] py-12 px-6">
+        <div className="max-w-2xl mx-auto space-y-6">
+          <Link to="/my-requests" className="inline-flex items-center gap-2 text-sm font-semibold text-gray-500! hover:text-[#FF6B00]!">
+            <ArrowLeft size={16} />
+            Back to Client Dashboard
+          </Link>
+
+          <div className="bg-white rounded-3xl border border-red-200 shadow-sm p-8 text-center space-y-5">
+            <div className="w-16 h-16 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+              <XCircle className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <StatusPill status="rejected">APPLICATION REJECTED</StatusPill>
+              <h1 className="text-2xl font-extrabold text-[#0A0A0A]">Changes Requested by Super Admin</h1>
+              <p className="text-sm text-gray-600 max-w-md mx-auto">
+                {workerBio.rejection_reason || 'Your worker application could not be verified. Please check your details and resubmit.'}
+              </p>
+            </div>
+            <Button variant="primary" className="text-xs py-3 px-6 font-bold" onClick={() => setResubmitting(true)}>
+              Update Details &amp; Resubmit
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const update = (patch) => {
+    setForm((prev) => ({ ...prev, ...patch }));
     setErrors((prev) => {
       const next = { ...prev };
-      Object.keys(patch).forEach((key) => delete next[key]);
+      Object.keys(patch).forEach((k) => delete next[k]);
       return next;
     });
   };
 
-  // Back from the service step: reload what was saved so the client can correct it (a wrong category, say).
-  const goBackToBio = async () => {
-    setServerError('');
-    setLoadError('');
-    setErrors({});
-    setStep(1);
-    if (!user?.workerBioId) return;
-
-    setLoadingSaved(true);
-    try {
-      setBioForm(await fetchWorkerBio(user.workerBioId));
-    } catch (err) {
-      setLoadError(describeApiError(err).form);
-    } finally {
-      setLoadingSaved(false);
-    }
-  };
-
-  const submitBio = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
-    if (submitting) return;
-
-    const found = validateBio(bioForm);
-    if (Object.keys(found).length) {
+    const found = {};
+    if (!CNIC_PATTERN.test(form.cnic)) found.cnic = 'Use format 12345-1234567-1.';
+    const age = Number(form.age);
+    if (!(age >= 18 && age <= 100)) found.age = 'Age must be between 18 and 100.';
+    if (!form.area.trim()) found.area = 'Enter your primary working area.';
+    if (form.years_of_experience === '' || Number(form.years_of_experience) < 0) {
+      found.years_of_experience = 'Enter years of experience (0 or more).';
+    }
+    if (!form.category_id) found.category_id = 'Choose your primary trade category.';
+    if (Object.keys(found).length > 0) {
       setErrors(found);
       return;
     }
 
-    setServerError('');
-    setSubmitting(true);
-    try {
-      const created = hasSavedBio ? await updateWorkerBio(user.workerBioId, bioForm) : await createWorkerBio(bioForm);
-      // Keep the CNIC out of local storage; only what step 2 needs is remembered.
-      updateProfile({
-        workerBioId: created.id,
-        workerBio: {
-          yearsOfExperience: Number(bioForm.yearsOfExperience) || 0,
-          bio: bioForm.bio.trim(),
-          expertiseCategory: bioForm.expertiseCategory,
-        },
-      });
-      setStep(2);
-    } catch (err) {
-      const { form, fields } = describeApiError(err);
-      setErrors({
-        expertiseCategory: fields.expertise_categories,
-        cnic: fields.cnic,
-        age: fields.age,
-        yearsOfExperience: fields.years_of_experience,
-        gender: fields.gender,
-        bio: fields.bio,
-      });
-      setServerError(form || 'Please fix the highlighted fields and try again.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const postService = async (serviceForm) => {
-    const service = await postWorkerService(serviceForm);
-    const rate = Number(serviceForm.rate);
-
-    // Mirror the worker locally so the listing, dashboard and hire flow keep working.
-    upsertWorkerProfile(user.id, {
-      name: user.name,
-      city: serviceForm.city,
-      category: serviceForm.category,
-      experience: user.workerBio?.yearsOfExperience ?? (Number(bioForm.yearsOfExperience) || 0),
-      bio: user.workerBio?.bio ?? bioForm.bio.trim(),
-      rates: { day: rate, week: rate * 6, month: rate * 24 },
-      verified: false,
-    });
-    addRole('worker');
-    navigate('/worker/dashboard');
-    return service;
+    submitWorkerBio(form, user);
+    setResubmitting(false);
   };
 
   return (
     <div className="min-h-screen bg-[#F5F5F5] py-10 px-6">
       <div className="max-w-2xl mx-auto space-y-6">
         <Link
-          to="/"
+          to="/my-requests"
           className="inline-flex items-center gap-2 text-sm font-semibold text-gray-500! hover:text-[#FF6B00]! transition-colors"
         >
           <ArrowLeft size={16} />
-          Back to home
+          Back to Client Dashboard
         </Link>
 
         <div className="space-y-2">
@@ -170,197 +170,127 @@ export default function BecomeWorker() {
             <div className="w-10 h-10 bg-[#FF6B00] rounded-xl flex items-center justify-center text-white">
               <BadgeCheck size={22} />
             </div>
-            <h1 className="text-3xl font-bold text-[#0A0A0A]">Become a Worker</h1>
+            <h1 className="text-3xl font-extrabold text-[#0A0A0A]">Apply as a QuickHire Worker</h1>
           </div>
-          <p className="text-gray-600">
-            Add a worker profile to your account, <strong>{user?.name}</strong>. You keep the same login and can still hire
-            as a client.
+          <p className="text-sm text-gray-600">
+            Submit your CNIC and trade details, <strong>{user?.name}</strong>. Super Admin reviews every application
+            and classifies approved workers into either <strong>QuickHire Pro Team (Salaried)</strong> or{' '}
+            <strong>Freelancer (Task-Based · 15% Fee)</strong>.
           </p>
         </div>
 
-        <ol className="flex items-center gap-3 text-sm font-semibold" aria-label="Progress">
-          {['About you', 'Your first service'].map((label, index) => {
-            const number = index + 1;
-            const active = step === number;
-            const done = step > number;
-            // A finished step can be reopened.
-            const Wrapper = done ? 'button' : 'span';
-            return (
-              <li key={label} className="flex items-center gap-2" aria-current={active ? 'step' : undefined}>
-                <Wrapper
-                  {...(done ? { type: 'button', onClick: goBackToBio, 'aria-label': `Go back to ${label}` } : {})}
-                  className={`flex items-center gap-2 ${done ? 'cursor-pointer group' : ''}`}
-                >
-                <span
-                  className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
-                    active || done ? 'bg-[#FF6B00] text-white' : 'bg-gray-200 text-gray-500'
-                  }`}
-                >
-                  {done ? '✓' : number}
-                </span>
-                <span className={`${active ? 'text-[#0A0A0A]' : 'text-gray-400'} ${done ? 'group-hover:text-[#FF6B00]' : ''}`}>{label}</span>
-                </Wrapper>
-                {number === 1 && <span className="w-8 h-px bg-gray-300" />}
-              </li>
-            );
-          })}
-        </ol>
+        <form onSubmit={handleSubmit} noValidate className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-5">
+          <div className="bg-[#FFF0E6] border border-[#FF6B00]/20 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-[#C24E00]">
+            <ShieldCheck className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span>
+              <strong>Verification Gate:</strong> Your CNIC is kept strictly private and stripped from all client-facing
+              views (NFR-2). Tasks and bidding unlock right after Super Admin approval.
+            </span>
+          </div>
 
-        {step === 1 && loadingSaved ? (
-          <div role="status" className="bg-white rounded-2xl p-12 shadow-sm border border-gray-100 flex items-center justify-center gap-3 text-sm text-gray-500">
-            <Loader2 className="w-5 h-5 animate-spin text-[#FF6B00]" />
-            Loading your saved details...
-          </div>
-        ) : step === 1 && loadError ? (
-          <div className="bg-white rounded-2xl p-8 shadow-sm border border-gray-100 space-y-4">
-            <div role="alert" className="bg-red-500/10 border border-red-500 text-red-500 px-4 py-3 rounded-xl text-sm">
-              {loadError}
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <Button variant="primary" className="text-sm py-2.5 px-6 font-semibold" onClick={goBackToBio}>Try again</Button>
-              <Button variant="ghost" className="text-sm py-2.5 px-6 font-semibold" onClick={() => { setLoadError(''); setStep(2); }}>
-                Back to my service
-              </Button>
-            </div>
-          </div>
-        ) : step === 1 ? (
-          <form onSubmit={submitBio} noValidate className="bg-white rounded-2xl p-8 shadow-sm border border-gray-100 space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             <div>
-              <h2 className="text-xl font-bold text-[#0A0A0A]">{hasSavedBio ? 'Edit your details' : 'Tell us about yourself'}</h2>
-              <p className="text-sm text-gray-500 mt-1">
-                {hasSavedBio
-                  ? 'Change anything that is wrong, then save. Nothing is posted as a service yet.'
-                  : 'This is your worker profile. Your CNIC is kept private and used for verification only.'}
-              </p>
-            </div>
-
-            {serverError && (
-              <div role="alert" className="bg-red-500/10 border border-red-500 text-red-500 px-4 py-3 rounded-xl text-sm">
-                {serverError}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <Field label="CNIC number" error={errors.cnic}>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={bioForm.cnic}
-                  onChange={(e) => setBio({ cnic: formatCnic(e.target.value) })}
-                  placeholder="12345-1234567-1"
-                  className={controlClass(errors.cnic)}
-                />
-              </Field>
-              <Field label="Age" error={errors.age}>
-                <input
-                  type="number"
-                  min="18"
-                  max="100"
-                  value={bioForm.age}
-                  onChange={(e) => setBio({ age: e.target.value })}
-                  className={controlClass(errors.age)}
-                />
-              </Field>
-              <Field label="Years of experience" error={errors.yearsOfExperience}>
-                <input
-                  type="number"
-                  min="0"
-                  value={bioForm.yearsOfExperience}
-                  onChange={(e) => setBio({ yearsOfExperience: e.target.value })}
-                  className={controlClass(errors.yearsOfExperience)}
-                />
-              </Field>
-              <Field label="Gender" hint="(optional)" error={errors.gender}>
-                <select value={bioForm.gender} onChange={(e) => setBio({ gender: e.target.value })} className={controlClass(errors.gender)}>
-                  {GENDERS.map((g) => (
-                    <option key={g.value} value={g.value}>{g.label}</option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-
-            <Field label="What is your main area of expertise?" hint="(pick one)" error={errors.expertiseCategory}>
-              <div role="radiogroup" aria-label="Main area of expertise" className="flex flex-wrap gap-2">
-                {BACKEND_CATEGORIES.map((label) => {
-                  const active = bioForm.expertiseCategory === label;
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      role="radio"
-                      onClick={() => setBio({ expertiseCategory: label })}
-                      aria-checked={active}
-                      className={`px-4 py-2 rounded-full text-xs font-semibold border-2 transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#FF6B00] border-[#FF6B00] text-white'
-                          : 'bg-white border-gray-200 text-gray-600 hover:border-[#FF6B00] hover:text-[#FF6B00]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </Field>
-
-            <Field label="About you" hint="(optional)" error={errors.bio}>
-              <textarea
-                rows={4}
-                value={bioForm.bio}
-                onChange={(e) => setBio({ bio: e.target.value })}
-                placeholder="A short description of your skills and past work..."
-                className={controlClass(errors.bio)}
+              <label className="block text-sm font-semibold text-[#0A0A0A] mb-2">CNIC Number</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={form.cnic}
+                onChange={(e) => update({ cnic: formatCnic(e.target.value) })}
+                placeholder="12345-1234567-1"
+                className={controlClass(errors.cnic)}
               />
-            </Field>
-
-            <div className={`pt-4 border-t flex items-center gap-3 ${hasSavedBio ? 'justify-between' : 'justify-end'}`}>
-              {hasSavedBio && (
-                <Button type="button" variant="ghost" className="px-5 py-3.5 font-semibold" onClick={() => setStep(2)} disabled={submitting}>
-                  Cancel
-                </Button>
-              )}
-              <Button
-                type="submit"
-                variant="primary"
-                aria-busy={submitting}
-                className={`px-8 py-3.5 font-semibold gap-2 ${submitting ? 'opacity-80 cursor-wait pointer-events-none' : ''}`}
-              >
-                {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                {submitting ? 'Saving...' : hasSavedBio ? 'Save changes & continue' : 'Save & continue'}
-              </Button>
+              {errors.cnic && <p className="mt-1 text-xs text-[#EF4444]">{errors.cnic}</p>}
             </div>
-          </form>
-        ) : (
-          <div className="bg-white rounded-2xl p-8 shadow-sm border border-gray-100 space-y-6">
+
             <div>
-              <h2 className="text-xl font-bold text-[#0A0A0A]">Post your first service</h2>
-              <p className="text-sm text-gray-500 mt-1">Clients find you through your services. You can add more later.</p>
+              <label className="block text-sm font-semibold text-[#0A0A0A] mb-2">Age</label>
+              <input
+                type="number"
+                min="18"
+                max="100"
+                value={form.age}
+                onChange={(e) => update({ age: e.target.value })}
+                placeholder="e.g. 28"
+                className={controlClass(errors.age)}
+              />
+              {errors.age && <p className="mt-1 text-xs text-[#EF4444]">{errors.age}</p>}
             </div>
 
-            <div className="flex items-center justify-between gap-3 bg-[#F5F5F5] rounded-xl px-4 py-3 text-sm">
-              <span className="text-gray-600">
-                Your main expertise: <strong className="text-[#0A0A0A]">{bioForm.expertiseCategory || 'not set'}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={goBackToBio}
-                className="inline-flex items-center gap-1.5 font-semibold text-[#FF6B00] hover:underline cursor-pointer"
+            <div>
+              <label className="block text-sm font-semibold text-[#0A0A0A] mb-2">City</label>
+              <select value={form.city} onChange={(e) => update({ city: e.target.value })} className={controlClass()}>
+                {CITIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-[#0A0A0A] mb-2">Area / Sector</label>
+              <input
+                type="text"
+                value={form.area}
+                onChange={(e) => update({ area: e.target.value })}
+                placeholder="e.g. DHA Phase 5, Gulberg"
+                className={controlClass(errors.area)}
+              />
+              {errors.area && <p className="mt-1 text-xs text-[#EF4444]">{errors.area}</p>}
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-[#0A0A0A] mb-2">Specialty Category</label>
+              <select
+                value={form.category_id}
+                onChange={(e) => update({ category_id: e.target.value })}
+                className={controlClass(errors.category_id)}
               >
-                <Pencil className="w-3.5 h-3.5" />
-                Change
-              </button>
+                {activeCategories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+              {errors.category_id && <p className="mt-1 text-xs text-[#EF4444]">{errors.category_id}</p>}
             </div>
 
-            <WorkerServiceForm
-              categories={BACKEND_CATEGORIES}
-              defaultCategory={bioForm.expertiseCategory}
-              defaultCity={user?.city || ''}
-              submitLabel="Post service & finish"
-              onPost={postService}
-              onBack={goBackToBio}
+            <div>
+              <label className="block text-sm font-semibold text-[#0A0A0A] mb-2">Years of Experience</label>
+              <input
+                type="number"
+                min="0"
+                value={form.years_of_experience}
+                onChange={(e) => update({ years_of_experience: e.target.value })}
+                placeholder="e.g. 5"
+                className={controlClass(errors.years_of_experience)}
+              />
+              {errors.years_of_experience && <p className="mt-1 text-xs text-[#EF4444]">{errors.years_of_experience}</p>}
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-[#0A0A0A] mb-2">Gender</label>
+              <select value={form.gender} onChange={(e) => update({ gender: e.target.value })} className={controlClass()}>
+                {GENDERS.filter((g) => g.value).map((g) => (
+                  <option key={g.value} value={g.value}>{g.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-[#0A0A0A] mb-2">Short Bio &amp; Skills</label>
+            <textarea
+              rows={3}
+              value={form.bio}
+              onChange={(e) => update({ bio: e.target.value })}
+              placeholder="Summarize your skills, certifications, and tools..."
+              className={controlClass()}
             />
           </div>
-        )}
+
+          <div className="pt-3 border-t border-gray-100 flex justify-end">
+            <Button type="submit" variant="primary" className="px-8 py-3.5 font-bold text-sm">
+              Submit for Super Admin Approval
+            </Button>
+          </div>
+        </form>
       </div>
     </div>
   );

@@ -8,6 +8,8 @@ import { Button } from '../components/Button';
 import HireModal from '../components/HireModal';
 import { useAuth } from '../context/AuthContext';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { useTeam } from '../context/TeamContext';
+import VerifiedTeamBadge from '../components/VerifiedTeamBadge';
 import { findCategory, formatPriceWithUnit } from '../constants/hiring';
 
 export default function WorkerProfile() {
@@ -16,12 +18,42 @@ export default function WorkerProfile() {
   const location = useLocation();
   const { user, isAuthenticated } = useAuth();
   const { getWorker, getWorkerReviews, startConversation, workersStatus } = useMarketplace();
+  const { isWorkerOnTeam, teamMembers } = useTeam();
   const [hiring, setHiring] = useState(false);
 
   const worker = getWorker(id);
-  const categorySlug = findCategory(worker?.category)?.value || 'driving';
-  const defaultBrowseUrl = `/categories/${categorySlug}?view=workers`;
+  const directTeamMatch = teamMembers.find((m) => String(m.id) === String(id) || String(m.userId) === String(id));
+  const isPrivateTeamProfile = Boolean(directTeamMatch || (worker && isWorkerOnTeam(worker)));
+  const categorySlug = findCategory(worker?.category || directTeamMatch?.categories?.[0])?.value || 'cleaning';
+  const defaultBrowseUrl = `/categories/${categorySlug}`;
   const backTo = location.state?.from || defaultBrowseUrl;
+
+  if (isPrivateTeamProfile) {
+    return (
+      <div className="max-w-lg mx-auto py-20 px-6 text-center space-y-4">
+        <div className="flex justify-center">
+          <VerifiedTeamBadge size="lg" />
+        </div>
+        <h1 className="text-2xl font-extrabold text-[#0A0A0A]">QuickHire Team Profiles Are Managed Privately</h1>
+        <p className="text-sm text-gray-600 leading-relaxed">
+          QuickHire Team members aren&apos;t browsed individually — simply describe your task and we automatically assign
+          an available QuickHire Verified Team worker (with a standby backup) at a fixed price.
+        </p>
+        <div className="flex justify-center gap-3 pt-2">
+          <Link to={`/categories/${categorySlug}`}>
+            <Button variant="primary" className="text-sm py-2.5 px-6 font-semibold">
+              Book QuickHire Team
+            </Button>
+          </Link>
+          <Link to="/">
+            <Button variant="outline" className="text-sm py-2.5 px-5 font-semibold">
+              Back to Home
+            </Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!worker) {
     if (workersStatus.state === 'loading') {

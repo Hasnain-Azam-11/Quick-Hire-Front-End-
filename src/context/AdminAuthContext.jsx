@@ -1,42 +1,91 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useState } from 'react';
+import { usePlatform } from './PlatformContext';
 
-// The admin panel has no backend yet (no `is_staff` login endpoint), so this is a separate,
-// deliberately simple mock session — independent of the real client/worker AuthContext, which is
-// already wired to the Django backend. Swap `login` for a real `POST /admin/login/` (or whatever
-// exposes `is_staff`) once that exists.
 const AdminAuthContext = createContext(null);
 
-const SESSION_KEY = 'quickhire_admin_session';
+// Stored in sessionStorage per tab so Super Admin, Dispatcher, and Finance Admin
+// can be tested simultaneously in separate browser tabs (NFR-6 & BR-10).
+const SESSION_KEY = 'quickhire_v2_admin_session';
 
-// Placeholder credentials until real admin authentication exists on the backend.
-const DEMO_CREDENTIALS = { username: 'admin', password: 'quickhire2026' };
+export function adminHomeForRole(role) {
+  if (role === 'dispatcher') return '/admin/dispatch/alerts';
+  if (role === 'finance') return '/admin/finance/payments';
+  return '/admin/dashboard';
+}
 
 export function AdminAuthProvider({ children }) {
+  const { staffAccounts } = usePlatform();
+
   const [session, setSession] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem(SESSION_KEY));
+      return JSON.parse(sessionStorage.getItem(SESSION_KEY));
     } catch {
       return null;
     }
   });
 
-  const login = (username, password) => {
-    if (username.trim() !== DEMO_CREDENTIALS.username || password !== DEMO_CREDENTIALS.password) {
-      return false;
-    }
-    const next = { name: 'Admin', username: DEMO_CREDENTIALS.username };
-    localStorage.setItem(SESSION_KEY, JSON.stringify(next));
-    setSession(next);
-    return true;
-  };
+  const login = useCallback(
+    (username, password) => {
+      const clean = String(username || '').trim().toLowerCase();
+      const match = staffAccounts.find(
+        (s) => s.username.toLowerCase() === clean && s.password === password && s.is_active
+      );
+      if (!match) return null;
 
-  const logout = () => {
-    localStorage.removeItem(SESSION_KEY);
+      const next = {
+        id: match.id,
+        username: match.username,
+        name: match.name,
+        email: match.email,
+        role: match.role, // 'super_admin' | 'dispatcher' | 'finance'
+      };
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+      setSession(next);
+      return next;
+    },
+    [staffAccounts]
+  );
+
+  const demoAdminLogin = useCallback(
+    (role) => {
+      const match = staffAccounts.find((s) => s.role === role && s.is_active);
+      if (!match) return null;
+      const next = {
+        id: match.id,
+        username: match.username,
+        name: match.name,
+        email: match.email,
+        role: match.role,
+      };
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+      setSession(next);
+      return next;
+    },
+    [staffAccounts]
+  );
+
+  const logout = useCallback(() => {
+    sessionStorage.removeItem(SESSION_KEY);
     setSession(null);
-  };
+  }, []);
+
+  const adminRole = session?.role ?? null;
 
   return (
-    <AdminAuthContext.Provider value={{ admin: session, isAdminAuthenticated: !!session, login, logout }}>
+    <AdminAuthContext.Provider
+      value={{
+        admin: session,
+        adminRole,
+        isAdminAuthenticated: !!session,
+        isSuperAdmin: adminRole === 'super_admin',
+        isDispatcher: adminRole === 'dispatcher',
+        isFinanceAdmin: adminRole === 'finance',
+        homePath: adminHomeForRole(adminRole),
+        login,
+        demoAdminLogin,
+        logout,
+      }}
+    >
       {children}
     </AdminAuthContext.Provider>
   );

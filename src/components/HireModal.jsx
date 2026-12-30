@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { CheckCircle2, Loader2, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CheckCircle2, Loader2, ShieldCheck, X } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { Button } from './Button';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { describeApiError } from '../api/auth';
 import {
   PRICE_UNIT_CHOICES,
+  findCategory,
   formatPriceWithUnit,
   todayISO,
 } from '../constants/hiring';
@@ -71,8 +73,24 @@ export default function HireModal({ worker, onClose }) {
           <Avatar src={worker.picture} name={worker.name} size="md" verified={worker.verified} />
           <div>
             <h3 className="font-bold text-lg text-[#0A0A0A]">Hire {worker.name}</h3>
-            <span className="text-xs text-gray-500">{worker.category} • {worker.city}</span>
+            <span className="text-xs text-gray-500">
+              Outside Marketplace • {worker.category} • {worker.city}
+            </span>
           </div>
+        </div>
+
+        <div className="bg-[#FFF0E6] border border-[#FF6B00]/25 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-[#0A0A0A]">
+            <ShieldCheck className="w-4 h-4 text-[#FF6B00] flex-shrink-0" />
+            <span>Want a fixed price &amp; standby backup?</span>
+          </div>
+          <Link
+            to={`/categories/${findCategory(worker.category)?.value || 'cleaning'}`}
+            onClick={onClose}
+            className="font-bold text-[#FF6B00]! hover:underline whitespace-nowrap"
+          >
+            Book Team
+          </Link>
         </div>
 
         {sent ? (

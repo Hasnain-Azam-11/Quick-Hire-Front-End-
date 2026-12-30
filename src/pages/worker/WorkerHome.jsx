@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   BadgeCheck,
   Calendar,
@@ -8,9 +9,11 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  ClipboardCheck,
   Clock,
   Inbox,
   MapPin,
+  Play,
   Search,
   Settings,
   Star,
@@ -20,13 +23,15 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkerData } from '../../context/WorkerDataContext';
+import { useTeam } from '../../context/TeamContext';
 import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
 import { CategoryChip } from '../../components/CategoryChip';
 import { StatusPill } from '../../components/StatusPill';
+import VerifiedTeamBadge from '../../components/VerifiedTeamBadge';
 import ApplyJobModal from '../../components/ApplyJobModal';
 import DealNegotiationPanel from '../../components/DealNegotiationPanel';
-import { formatDate, formatDuration, formatPKR, formatPriceWithUnit, parseDate, timeAgo } from '../../constants/hiring';
+import { formatDate, formatDuration, formatPKR, formatPriceWithUnit, parseDate, timeAgo, todayISO } from '../../constants/hiring';
 
 const TABS = [
   { id: 'requests', label: 'Hire Requests', icon: Inbox },
@@ -85,6 +90,14 @@ function EmptyState({ icon: Icon, title, text, to, cta }) {
 export default function WorkerHome() {
   const { user } = useAuth();
   const { jobs, schedule, offers, profile, services, respondToOffer, setWorkerDuty } = useWorkerData();
+  const {
+    workerMode,
+    myTeamMember,
+    myTeamApplication,
+    myAssignments,
+    myPenalties,
+    updateAssignmentStatus,
+  } = useTeam();
 
   const [tab, setTab] = useState(null);
   const [toast, setToast] = useState(null);
@@ -92,6 +105,215 @@ export default function WorkerHome() {
   const toastTimer = useRef(null);
 
   const firstName = (user?.name || 'there').split(' ')[0];
+
+  const notify = (message) => {
+    clearTimeout(toastTimer.current);
+    setToast(message);
+    toastTimer.current = setTimeout(() => setToast(null), 3200);
+  };
+
+  // Dedicated dashboard for approved QuickHire Team members (they only work assigned jobs).
+  if (workerMode === 'team' && myTeamMember) {
+    const today = todayISO();
+    const primaryJobs = myAssignments.filter((a) => a.assignmentRole === 'primary');
+    const activePrimary = primaryJobs.filter((a) => ['assigned', 'in_progress'].includes(a.status));
+    const standbyJobs = myAssignments.filter(
+      (a) => a.assignmentRole === 'backup' && ['assigned', 'in_progress'].includes(a.status)
+    );
+    const upcomingAvailable = (myTeamMember.availableDates || []).filter((d) => d >= today).length;
+    const totalPenalties = myPenalties.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+    return (
+      <div className="p-4 sm:p-8 space-y-6">
+        <section className="relative overflow-hidden rounded-3xl bg-[#0A0A0A] text-white p-6 sm:p-8">
+          <div className="absolute inset-0 opacity-20 pointer-events-none">
+            <div className="absolute -top-20 -left-10 w-72 h-72 bg-[#FF6B00] rounded-full blur-3xl" />
+            <div className="absolute -bottom-24 right-10 w-80 h-80 bg-[#FF6B00] rounded-full blur-3xl" />
+          </div>
+
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="space-y-4">
+              <VerifiedTeamBadge size="md" variant="solid" />
+              <div className="space-y-1.5">
+                <h1 className="text-3xl sm:text-4xl font-extrabold leading-tight">
+                  {greeting()}, {firstName}
+                </h1>
+                <p className="text-gray-300 max-w-xl text-sm">
+                  {activePrimary.length > 0
+                    ? `You have ${activePrimary.length} active QuickHire Team assignment${activePrimary.length === 1 ? '' : 's'} ready.`
+                    : 'No active jobs right now. Keep your available dates up to date so we can dispatch tasks to you automatically.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <Link to="/worker/assignments">
+                  <Button variant="primary" className="text-sm py-2.5 px-5 font-semibold gap-2">
+                    <ClipboardCheck className="w-4 h-4" />
+                    My Assignments ({myAssignments.length})
+                  </Button>
+                </Link>
+                <Link to="/worker/availability">
+                  <Button
+                    variant="outline"
+                    className="text-sm py-2.5 px-5 font-semibold gap-2 border-white/30 text-white hover:bg-white hover:text-[#0A0A0A]"
+                  >
+                    <Calendar className="w-4 h-4" />
+                    Manage Available Dates ({upcomingAvailable})
+                  </Button>
+                </Link>
+              </div>
+            </div>
+
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-5 backdrop-blur-sm w-full lg:w-72 space-y-2">
+              <div className="text-xs text-gray-400 font-semibold">Team Pay Model</div>
+              <div className="text-xl font-extrabold text-white">
+                {myTeamMember.payModel === 'salary' ? 'Monthly Salary' : 'Task-Based'}
+              </div>
+              <div className="text-xs text-emerald-400 font-semibold">
+                {myTeamMember.payModel === 'salary'
+                  ? `${formatPKR(myTeamMember.monthlySalary || 0)} / month`
+                  : 'Admin sets pay per completed job'}
+              </div>
+              <p className="text-[11px] text-gray-400 pt-1">
+                Assigned automatically — no bidding needed.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <StatCard
+            to="/worker/assignments"
+            icon={ClipboardCheck}
+            label="Active Assignments"
+            value={activePrimary.length}
+            hint={`${standbyJobs.length} standby backup`}
+            tone="bg-[#FFF0E6] text-[#FF6B00]"
+          />
+          <StatCard
+            to="/worker/availability"
+            icon={Calendar}
+            label="Upcoming Free Dates"
+            value={upcomingAvailable}
+            hint="Used for auto-matching"
+            tone="bg-emerald-50 text-emerald-600"
+          />
+          <StatCard
+            to="/worker/team-status"
+            icon={CheckCircle2}
+            label="Jobs Completed"
+            value={myTeamMember.completedJobs}
+            hint={`${myTeamMember.rating} ★ rating`}
+            tone="bg-sky-50 text-sky-600"
+          />
+          <StatCard
+            to="/worker/assignments"
+            icon={AlertTriangle}
+            label="No-Show Penalties"
+            value={myPenalties.length}
+            hint={totalPenalties > 0 ? `${formatPKR(totalPenalties)} deducted` : 'Clean record'}
+            tone="bg-amber-50 text-amber-600"
+          />
+        </section>
+
+        <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-bold text-[#0A0A0A]">Upcoming Assigned Work</h2>
+            <Link to="/worker/assignments" className="text-xs font-bold text-[#FF6B00]! hover:underline">
+              View all assignments
+            </Link>
+          </div>
+
+          {activePrimary.length === 0 ? (
+            <p className="text-sm text-gray-500 py-6 text-center">
+              No active primary assignments yet. Make sure your upcoming dates are selected under Availability.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {activePrimary.map((job) => (
+                <div
+                  key={job.id}
+                  className="border border-gray-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-bold text-[#0A0A0A]">{job.title}</h3>
+                      <StatusPill status={job.status}>{job.status.replace('_', ' ').toUpperCase()}</StatusPill>
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      {job.clientName} • {formatDate(job.startDate)} • {formatDuration(job.durationType, job.durationCount)} •{' '}
+                      {[job.area, job.city].filter(Boolean).join(', ')}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {job.status === 'assigned' && (
+                      <Button
+                        variant="primary"
+                        className="text-xs py-2 px-4 font-bold gap-1.5"
+                        onClick={() => {
+                          updateAssignmentStatus(job.id, 'in_progress');
+                          notify(`Started "${job.title}".`);
+                        }}
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        Start Job
+                      </Button>
+                    )}
+                    {job.status === 'in_progress' && (
+                      <Button
+                        variant="primary"
+                        className="text-xs py-2 px-4 font-bold gap-1.5 bg-emerald-600! hover:bg-emerald-700!"
+                        onClick={() => {
+                          updateAssignmentStatus(job.id, 'completed');
+                          notify(`Completed "${job.title}"!`);
+                        }}
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        Complete
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {toast && (
+          <div
+            role="status"
+            className="toast-in fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] bg-[#0A0A0A] text-white text-sm font-medium px-5 py-3 rounded-full shadow-2xl flex items-center gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Pending team applicant notice view
+  if (workerMode === 'pending_team' && myTeamApplication) {
+    return (
+      <div className="p-4 sm:p-8 max-w-3xl space-y-6">
+        <div className="bg-white rounded-2xl p-8 border border-amber-200 shadow-sm space-y-4">
+          <StatusPill status="pending">TEAM APPLICATION PENDING</StatusPill>
+          <h1 className="text-2xl font-extrabold text-[#0A0A0A]">
+            Hi {firstName}, your QuickHire Team application is under review
+          </h1>
+          <p className="text-sm text-gray-600">
+            Admin is reviewing your details and available dates. Once approved, your team assignments dashboard will
+            unlock automatically.
+          </p>
+          <Link to="/worker/team-status">
+            <Button variant="primary" className="text-sm py-2.5 px-6 font-semibold">
+              Check Application Status
+            </Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   const isOnDuty = profile?.isOnDuty ?? true;
   const hasReviews = (profile?.reviewsCount ?? 0) > 0;
 
@@ -114,12 +336,6 @@ export default function WorkerHome() {
     { done: Boolean(profile?.city), label: 'Add your city', to: '/worker/settings' },
   ];
   const percent = Math.round((checklist.filter((c) => c.done).length / checklist.length) * 100);
-
-  const notify = (message) => {
-    clearTimeout(toastTimer.current);
-    setToast(message);
-    toastTimer.current = setTimeout(() => setToast(null), 3200);
-  };
 
   const toggleDuty = () => {
     setWorkerDuty(user.id, !isOnDuty);

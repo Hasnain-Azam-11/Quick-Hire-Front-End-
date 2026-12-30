@@ -5,6 +5,7 @@ import { Button } from './Button';
 import WorkerCard from './WorkerCard';
 import JobsStatusNotice from './JobsStatusNotice';
 import { useClientData } from '../context/ClientDataContext';
+import { useTeam } from '../context/TeamContext';
 import { CATEGORIES, CITIES } from '../constants/categories';
 import { categoryLabel, subcategoriesFor } from '../constants/hiring';
 
@@ -24,7 +25,10 @@ function initialCategory(searchParams, defaultLabel) {
 // client search and change category, service, city, or minimum rating filters.
 export default function CategoryWorkers({ category, onPostRequest }) {
   const { workers, workersStatus, refreshWorkers } = useClientData();
+  const { isWorkerOnTeam } = useTeam();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const outsideWorkers = workers.filter((w) => !isWorkerOnTeam(w));
 
   const [selectedCategory, setSelectedCategory] = useState(() =>
     initialCategory(searchParams, category.label)
@@ -35,7 +39,7 @@ export default function CategoryWorkers({ category, onPostRequest }) {
   const [minRating, setMinRating] = useState(() => Number(searchParams.get('rating')) || 0);
 
   const inCategory =
-    selectedCategory === 'All' ? workers : workers.filter((w) => w.category === selectedCategory);
+    selectedCategory === 'All' ? outsideWorkers : outsideWorkers.filter((w) => w.category === selectedCategory);
   const services = selectedCategory === 'All' ? [] : subcategoriesFor(selectedCategory);
 
   const q = query.trim().toLowerCase();
@@ -79,6 +83,20 @@ export default function CategoryWorkers({ category, onPostRequest }) {
 
   return (
     <div className="space-y-6">
+      <div className="bg-purple-50 border border-purple-200 rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-purple-700">
+            Outside Third-Party Marketplace (Fallback)
+          </div>
+          <p className="text-xs text-purple-900">
+            These are independent workers outside the QuickHire Team. You can compare profiles and negotiate rates directly.
+          </p>
+        </div>
+        <Button variant="outline" className="text-xs py-2 px-4 font-semibold flex-shrink-0" onClick={onPostRequest}>
+          Try QuickHire Team Again
+        </Button>
+      </div>
+
       {/* Search & Filters */}
       <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 space-y-5">
         <div className="flex items-center justify-between gap-2 pb-4 border-b border-gray-100 text-[#0A0A0A]">

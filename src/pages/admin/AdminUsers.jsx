@@ -4,6 +4,8 @@ import { Avatar } from '../../components/Avatar';
 import { CategoryChip } from '../../components/CategoryChip';
 import { useAuth } from '../../context/AuthContext';
 import { useMarketplace } from '../../context/MarketplaceContext';
+import { useTeam } from '../../context/TeamContext';
+import VerifiedTeamBadge from '../../components/VerifiedTeamBadge';
 import { formatDate } from '../../constants/hiring';
 
 // Every account registered on this browser. There's no backend user-list endpoint yet, so this
@@ -11,6 +13,7 @@ import { formatDate } from '../../constants/hiring';
 export default function AdminUsers() {
   const { getAllUsers } = useAuth();
   const { allWorkers } = useMarketplace();
+  const { isWorkerOnTeam } = useTeam();
   const [query, setQuery] = useState('');
 
   const workerById = new Map(allWorkers.map((w) => [w.id, w]));
@@ -75,11 +78,13 @@ export default function AdminUsers() {
                     <td className="px-5 py-3">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <CategoryChip>Client</CategoryChip>
-                        {u.roles?.includes('worker') && (
+                        {isWorkerOnTeam({ userId: u.id, username: u.username, name: u.name }) ? (
+                          <VerifiedTeamBadge size="sm" />
+                        ) : u.roles?.includes('worker') ? (
                           <CategoryChip variant="orange">
-                            Worker{worker?.verified ? ' ✓' : ''}
+                            Outside Worker{worker?.verified ? ' ✓' : ''}
                           </CategoryChip>
-                        )}
+                        ) : null}
                       </div>
                     </td>
                     <td className="px-5 py-3 text-gray-500 whitespace-nowrap">{u.joinedAt ? formatDate(u.joinedAt) : '—'}</td>
